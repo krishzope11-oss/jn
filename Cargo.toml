@@ -1,6 +1,6 @@
 [package]
 name = "glide"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 description = "A fast, customizable file explorer and Windows settings hub"
 
@@ -11,11 +11,15 @@ serde_json = "1"
 image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "bmp", "webp"] }
 open = { version = "5", features = ["shellexecute-on-windows"] }
 dirs = "6"
+log = "0.4"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
 
 [target.'cfg(windows)'.dependencies]
+# DirectX 12 fallback for PCs without a usable OpenGL driver.
+eframe = { version = "0.38", default-features = false, features = ["wgpu_no_default_features"] }
+wgpu = { version = "30", default-features = false, features = ["std", "wgsl", "dx12"] }
 winreg = "0.56"
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem", "Win32_System_SystemInformation", "Win32_Graphics_Dwm", "Win32_UI_Shell", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(not(windows))'.dependencies]
 trash = "5"
@@ -27,4 +31,3 @@ winresource = "0.1"
 opt-level = 3
 lto = "thin"
 strip = true
-panic = "abort"

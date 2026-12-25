@@ -16,11 +16,12 @@ impl App {
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, s.title));
         let over = r.hovered() || ui.rect_contains_pointer(rect);
         ui.painter().rect_filled(rect, pal.r, if over { pal.card } else { pal.panel });
-        let sub: String = if group { s.group.into() } else { s.words.into() };
+        let here = crate::panels::for_target(s.target).is_some();
+        let sub: String = if here { "in Glide".into() } else if group { s.group.into() } else { s.words.into() };
         let tx = Rect::from_min_max(rect.min + vec2(14.0, 7.0), rect.max - vec2(34.0, 7.0));
         let (a, b) = tx.split_top_bottom_at_fraction(0.54);
         text_in(ui.painter(), a, s.title, pal.fs, pal.text, Align::Min);
-        text_in(ui.painter(), b, &sub, pal.fs * 0.8, pal.muted, Align::Min);
+        text_in(ui.painter(), b, &sub, pal.fs * 0.8, if here { pal.accent } else { pal.muted }, Align::Min);
         let pinned = self.cfg.pinned_settings.iter().any(|t| t == s.target);
         let target = s.target.to_string();
         if pinned || over {
@@ -47,9 +48,10 @@ impl App {
     }
 
     pub fn settings_page(&mut self, ui: &mut Ui, pal: &Pal) {
-        heading(ui, pal, "Settings", "Every Windows setting in one searchable place. Use your own words: \"wallpaper\", \"slow boot\", \"mic\".");
+        if let Some(p) = self.panel { return self.inline_panel(ui, pal, p); }
+        heading(ui, pal, "Settings", "Every Windows setting in one searchable place. Cards marked \"in Glide\" open right here; the rest open their Windows page.");
         let focus = std::mem::take(&mut self.focus_search);
-        let r = ui.add(TextEdit::singleline(&mut self.settings_query).hint_text("Search settings").desired_width(f32::INFINITY).margin(Margin::symmetric(14, 10)));
+        let r = ui.add(TextEdit::singleline(&mut self.settings_query).hint_text("Search settings in your own words, like wallpaper or mic").desired_width(f32::INFINITY).margin(Margin::symmetric(14, 10)));
         if focus || ui.memory(|m| m.focused().is_none()) && ui.input(|i| i.events.iter().any(|e| matches!(e, Event::Text(_)))) { r.request_focus(); }
         let q = self.settings_query.trim().to_string();
         let mut hits: Vec<(i32, usize)> = if q.is_empty() { vec![] } else {
@@ -75,6 +77,8 @@ impl App {
                 for i in tw { self.tweak_row(ui, pal, i); }
                 return;
             }
+            self.takeover_card(ui, pal);
+            self.inline_cards(ui, pal);
             let pins: Vec<usize> = self.cfg.pinned_settings.iter().filter_map(|t| self.settings.iter().position(|s| s.target == t)).collect();
             if !pins.is_empty() { section(ui, pal, "Pinned"); self.cards(ui, pal, &pins, true); }
             let mut groups: Vec<&str> = vec![];
@@ -87,7 +91,7 @@ impl App {
         });
     }
 
-    fn tweak_row(&mut self, ui: &mut Ui, pal: &Pal, i: usize) {
+    pub fn tweak_row(&mut self, ui: &mut Ui, pal: &Pal, i: usize) {
         let t = &TWEAKS[i];
         Frame::new().fill(pal.panel).corner_radius(pal.r).inner_margin(Margin::symmetric(16, 10)).show(ui, |ui| {
             ui.set_width(ui.available_width());
@@ -125,11 +129,12 @@ impl App {
                         for i in &rec { if !self.tweak_on[*i] { self.acts.push(Act::Tweak(*i, true)); } }
                     }
                     let mine: Vec<usize> = (0..TWEAKS.len()).filter(|i| self.cfg.tweak_originals.contains_key(TWEAKS[*i].id)).collect();
-                    if !mine.is_empty() && ui.button("Undo everything Glide changed").clicked() { for i in mine { self.acts.push(Act::Tweak(i, false)); } }
+                    if (!mine.is_empty() || self.takeover) && ui.button("Undo everything Glide changed").clicked() { if self.takeover { self.acts.push(Act::Takeover(false)); } for i in mine { self.acts.push(Act::Tweak(i, false)); } }
                     if ui.button("Restart Windows Explorer").clicked() { self.acts.push(Act::RestartExplorer); }
                 });
                 if self.needs_restart { ui.label(RichText::new("Restart Windows Explorer to see every change. A few also need you to sign out and back in.").color(pal.accent)); }
             });
+            self.bench_card(ui, pal);
             section(ui, pal, "Faster");
             for i in 0..TWEAKS.len() { if TWEAKS[i].group == Group::Speed { self.tweak_row(ui, pal, i); } }
             section(ui, pal, "Easier to use");
@@ -272,7 +277,7 @@ impl App {
                 if ui.button("Reset look and options").clicked() {
                     // Keep what the user collected, and the values needed to undo tweaks.
                     let old = self.cfg.clone();
-                    self.cfg = Config { pinned: old.pinned, pinned_settings: old.pinned_settings, index_roots: old.index_roots, start_folder: old.start_folder, tweak_originals: old.tweak_originals, ..Config::default() };
+                    self.cfg = Config { pinned: old.pinned, pinned_settings: old.pinned_settings, index_roots: old.index_roots, start_folder: old.start_folder, asked_takeover: old.asked_takeover, tweak_originals: old.tweak_originals, ..Config::default() };
                     self.acts.push(Act::Resort);
                 }
                 if ui.button("Open settings file").clicked() { self.acts.push(Act::Open(Config::file())); }

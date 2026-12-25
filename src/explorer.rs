@@ -20,6 +20,7 @@ impl App {
         Panel::top("bar").show_separator_line(false).frame(bar).show(ui, |ui| {
             self.tab_strip(ui, pal);
             self.toolbar(ui, pal);
+            self.takeover_hint(ui, pal);
         });
         if self.cfg.show_status {
             Panel::bottom("status").exact_size(28.0).show_separator_line(false).frame(Frame::new().fill(pal.bg).inner_margin(Margin::symmetric(18, 4))).show(ui, |ui| self.status(ui, pal));
@@ -318,6 +319,7 @@ impl App {
             ui.separator();
             b(ui, one && e.is_dir, if self.cfg.pinned.contains(&e.path) { "Unpin" } else { "Pin to sidebar" }, Act::Pin(e.path.clone()));
             b(ui, one && e.is_dir, "Open terminal here", Act::Terminal(e.path.clone()));
+            b(ui, one && cfg!(windows) && has_thumb(e.ext()) && e.ext() != "webp", "Set as desktop background", Act::Wallpaper(e.path.clone()));
             b(ui, one, "Show in Windows Explorer", Act::Reveal(e.path.clone()));
         });
     }

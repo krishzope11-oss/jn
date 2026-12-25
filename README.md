@@ -8,7 +8,21 @@ A fast, good-looking file explorer and settings hub for Windows 10 and 11, writt
 - **Speed up**: switches that make Windows Explorer and menus quicker. Each one can be undone; the previous value is remembered.
 - **Customize**: 9 themes, your own colours, font, sizes, corner roundness, and which parts are shown. Themes can be copied and shared as text.
 
-Glide sits beside Windows Explorer and the Settings app; it doesn't replace or modify them. Settings pages still open in Windows' own Settings app.
+## Use it instead of Windows Explorer
+
+Turn on **Settings > Use Glide instead of Windows Explorer**. Folders, drives and `Win+E` then open in the Glide window that's already open. Glide copies itself to `%LOCALAPPDATA%\Programs\Glide` so this keeps working if you move the download. **Turn it off before deleting Glide**, or folders won't open.
+
+Windows doesn't allow everything to be redirected: the Explorer icon on the taskbar (unpin it and pin Glide), programs that start `explorer.exe` themselves, and `Win+I` still open the Windows versions. The desktop and taskbar are part of Explorer and keep running.
+
+Installed apps, startup apps, power, mouse, PC details and the look of Windows can be changed inside Glide. Other settings open their Windows page.
+
+## Benchmark
+
+**Speed up > Run benchmark** times Glide against Explorer and Settings on your own PC.
+
+## If it doesn't start
+
+Glide draws with OpenGL and switches to DirectX 12 by itself if that fails. Problems are written to `%APPDATA%\Glide\error.log`. To force one: `glide.exe --renderer directx` or `--renderer opengl`.
 
 ## Keys
 
@@ -47,4 +61,4 @@ rustup target add x86_64-pc-windows-gnu
 cargo build --release --target x86_64-pc-windows-gnu
 ```
 
-Settings are kept in `%APPDATA%\Glide\config.json`. Before deleting Glide, use **Speed up > Undo everything Glide changed** if you want your old Windows values back.
+Settings are kept in `%APPDATA%\Glide\config.json`. Before deleting Glide, use **Speed up > Undo everything Glide changed** to put your old Windows values back.

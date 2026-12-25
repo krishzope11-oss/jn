@@ -12,6 +12,9 @@ pub enum Msg {
     Thumb(PathBuf, Option<(ColorImage, [u32; 2])>),
     Text(PathBuf, Option<String>),
     IndexReady,
+    OpenRequest { page: String, folder: Option<PathBuf> },
+    Panel(crate::panels::Data),
+    Bench(Vec<crate::bench::Row>),
 }
 
 #[derive(Clone)]
@@ -69,7 +72,8 @@ impl Thumbs {
                         q = me.0.1.wait(q).unwrap();
                     }
                 };
-                let img = thumb(&p);
+                // Damaged pictures can crash a decoder.
+                let img = std::panic::catch_unwind(|| thumb(&p)).ok().flatten();
                 tx.send(Msg::Thumb(p, img));
             });
         }

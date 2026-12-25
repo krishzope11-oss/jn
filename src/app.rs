@@ -1,5 +1,5 @@
 //! Application state, commands and the window frame around each page.
-use crate::{icon, catalog::{self, Setting}, config::{Config, View}, files::{self, Drive, Entry}, index::Index, tweaks::{sys, TWEAKS}, widgets::*, workers::*};
+use crate::{icon, catalog::{self, Setting}, config::{Config, View}, files::{self, Drive, Entry}, index::Index, panels::{Data, Panel as Inline}, tweaks::{sys, TWEAKS}, winsys, widgets::*, workers::*};
 use eframe::egui::{self, *};
 use std::{collections::{HashMap, HashSet}, path::{Path, PathBuf}, sync::{atomic::Ordering::Relaxed, mpsc::{channel, Receiver}, Arc}, time::{Duration, Instant}};
 
@@ -58,10 +58,10 @@ impl Tab {
 pub enum Act {
     Go(PathBuf), NewTab(PathBuf), CloseTab(usize), Back, Forward, Up, Refresh, Open(PathBuf), OpenSelected,
     Copy, Cut, Paste, AskDelete, AskRename, AskNewFolder, Reveal(PathBuf), Terminal(PathBuf), CopyPath(PathBuf), Pin(PathBuf),
-    SelectAll, Resort, Refilter, Search, Page(Page), Setting(usize), Tweak(usize, bool), RestartExplorer, Reindex, Toast(String), Fail(String), Palette,
+    SelectAll, Resort, Refilter, Search, Page(Page), Setting(usize), Tweak(usize, bool), RestartExplorer, Inline(Option<Inline>), Takeover(bool), Bench, Wallpaper(PathBuf), Startup(usize, bool), AskUninstall(usize), Mouse(winsys::Mouse), Power(usize, u32), Reindex, Toast(String), Fail(String), Palette,
 }
 
-pub enum Dialog { Rename(PathBuf, String), NewFolder(String), Delete(Vec<PathBuf>), Restart }
+pub enum Dialog { Rename(PathBuf, String), NewFolder(String), Delete(Vec<PathBuf>), Restart, Uninstall(winsys::Installed) }
 
 pub enum Thumb { Loading, Ready(TextureHandle, [u32; 2]), None }
 
@@ -100,10 +100,17 @@ pub struct App {
     pub needs_restart: bool,
     pub acts: Vec<Act>,
     pub focus_search: bool,
+    pub panel: Option<Inline>,
+    pub data: Option<Data>,
+    pub apps_query: String,
+    pub takeover: bool,
+    pub bench: Option<Vec<crate::bench::Row>>,
+    pub benching: bool,
+    bench_flag: Option<PathBuf>,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>, bench_flag: Option<PathBuf>, listen: bool) -> App {
         let cfg_path = Config::file();
         let (cfg, warn) = Config::load(&cfg_path);
         let (tx, rx) = channel();
@@ -117,8 +124,14 @@ impl App {
             tx, rx, thumbs: HashMap::new(), text: None, index, next_index: None, indexed_at: Instant::now(), drives: vec![], clip: None,
             toasts: vec![], dialog: None, busy: 0, palette: Palette::default(), settings: catalog::all(), settings_query: String::new(),
             tweak_on: TWEAKS.iter().map(|t| t.is_on()).collect(), needs_restart: false, acts: vec![], focus_search: false,
+            panel: None, data: None, apps_query: String::new(), takeover: winsys::takeover_on(), bench: None, benching: false, bench_flag,
         };
         app.new_tab(start);
+        if listen {
+            crate::instance::listen(app.tx.clone());
+            // Running a newer download? Update the copy that folders open with.
+            if app.takeover { if let Err(e) = winsys::install_copy() { app.toast(e, true); } }
+        }
         for m in [warn, extra].into_iter().flatten() { app.toast(m, true); }
         app
     }
@@ -247,6 +260,17 @@ impl App {
                     self.thumbs.insert(p, v);
                 }
                 Msg::Text(p, s) => if self.text.as_ref().is_some_and(|(q, _)| *q == p) { self.text = Some((p, s)); },
+                Msg::OpenRequest { page, folder } => {
+                    self.palette.open = false;
+                    if let Some(p) = folder {
+                        self.page = Page::Files;
+                        match self.tabs.iter().position(|t| t.path == p) { Some(i) => self.active = i, None => self.new_tab(p) }
+                    } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
+                    self.tx.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
+                    self.tx.ctx.send_viewport_cmd(ViewportCommand::Focus);
+                }
+                Msg::Panel(d) => self.data = Some(d),
+                Msg::Bench(r) => { self.benching = false; self.bench = Some(r); }
                 Msg::IndexReady => {
                     if self.next_index.as_ref().is_some_and(|n| n.done.load(Relaxed)) { self.index = self.next_index.take().unwrap(); }
                     if self.tab().global() { self.search(); }
@@ -372,8 +396,43 @@ impl App {
             Act::Search => self.search(),
             Act::Page(p) => {
                 self.page = p;
+                self.panel = None;
                 if p == Page::Speed || p == Page::Settings { self.tweak_on = TWEAKS.iter().map(|t| t.is_on()).collect(); }
             }
+            Act::Setting(i) if crate::panels::for_target(self.settings[i].target).is_some() => self.run(Act::Inline(crate::panels::for_target(self.settings[i].target))),
+            Act::Inline(p) => {
+                self.page = Page::Settings;
+                self.panel = p;
+                self.data = None;
+                if let Some(p) = p { self.tweak_on = TWEAKS.iter().map(|t| t.is_on()).collect(); self.tx.spawn(move || Msg::Panel(Data::load(p))); }
+            }
+            Act::Takeover(on) => {
+                self.cfg.asked_takeover = true;
+                let r = if on { winsys::takeover_enable().map(|b| { self.cfg.tweak_originals.entry(winsys::TAKEOVER.into()).or_insert(b); }) }
+                    else { winsys::takeover_disable(self.cfg.tweak_originals.get(winsys::TAKEOVER)).map(|_| { self.cfg.tweak_originals.remove(winsys::TAKEOVER); }) };
+                match r {
+                    Ok(()) => { self.save(); self.toast(if on { "Folders and Win+E now open in Glide" } else { "Folders open in Windows Explorer again" }.into(), false); }
+                    Err(e) => self.toast(e, true),
+                }
+                self.takeover = winsys::takeover_on();
+            }
+            Act::Bench => if !self.benching {
+                self.benching = true;
+                self.bench = None;
+                let (p, ix) = (self.cfg.start_folder.clone(), self.index.clone());
+                self.tx.spawn(move || Msg::Bench(crate::bench::run(p, ix)));
+            },
+            Act::Wallpaper(p) => match winsys::set_wallpaper(&p) { Ok(()) => self.toast("Desktop background changed".into(), false), Err(e) => self.toast(e, true) },
+            Act::Startup(i, on) => if let Some(Data::Startup(v)) = &mut self.data {
+                match winsys::set_startup(&v[i], on) { Ok(()) => v[i].on = on, Err(e) => self.toast(e, true) }
+            },
+            Act::AskUninstall(i) => if let Some(Data::Apps(v)) = &self.data { self.dialog = Some(Dialog::Uninstall(v[i].clone())); },
+            Act::Mouse(m) => if let Some(Data::Mouse(old)) = &mut self.data {
+                match winsys::set_mouse(old, &m) { Ok(()) => *old = m, Err(e) => self.toast(e, true) }
+            },
+            Act::Power(i, n) => if let Some(Data::Power(Some(p))) = &mut self.data {
+                match winsys::set_power(i, n) { Ok(()) => p[i] = n, Err(e) => self.toast(e, true) }
+            },
             Act::Setting(i) => if let Err(e) = catalog::open(&self.settings[i]) { self.toast(e, true) },
             Act::Tweak(i, on) => self.tweak(i, on),
             Act::RestartExplorer => self.dialog = Some(Dialog::Restart),
@@ -411,6 +470,7 @@ impl App {
     }
 
     fn save(&mut self) {
+        if self.bench_flag.is_some() { return; }
         if let Err(e) = self.cfg.save(&self.cfg_path) { self.toast(format!("Couldn't save your settings: {e}"), true); }
         self.saved = self.cfg.clone();
     }
@@ -557,6 +617,7 @@ impl App {
                 Dialog::Rename(..) => ("Rename", "Rename"),
                 Dialog::NewFolder(_) => ("New folder", "Create"),
                 Dialog::Delete(_) => ("Move to the Recycle Bin?", "Delete"),
+                Dialog::Uninstall(_) => ("Uninstall this app?", "Uninstall"),
                 Dialog::Restart => ("Restart Windows Explorer?", "Restart"),
             };
             ui.label(RichText::new(title).size(pal.fs * 1.25).strong());
@@ -569,6 +630,7 @@ impl App {
                     if v.len() > 4 { ui.weak(format!("and {} more", v.len() - 4)); }
                     false
                 }
+                Dialog::Uninstall(a) => { ui.label(&a.name); ui.label(RichText::new("Its own uninstaller opens next.").color(pal.muted)); false }
                 Dialog::Restart => { ui.label("The taskbar disappears for a few seconds and open Windows Explorer windows close. Your other apps stay open."); false }
             };
             let bad = match &d { Dialog::Rename(_, s) | Dialog::NewFolder(s) => files::check_name(s).err(), _ => None };
@@ -603,6 +665,7 @@ impl App {
                     }
                 }
                 Dialog::Delete(v) => self.delete(v),
+                Dialog::Uninstall(a) => if let Err(e) = winsys::uninstall(&a) { self.toast(e, true) },
                 Dialog::Restart => {
                     self.needs_restart = false;
                     self.job(|| (sys::restart_explorer().map(|_| "Windows Explorer restarted".into()), vec![]));
@@ -672,6 +735,15 @@ impl eframe::App for App {
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
         self.receive();
+        if ctx.cumulative_frame_nr() > 1 { crate::DREW.store(true, Relaxed); }
+        if let Some(f) = &self.bench_flag {
+            // Ready means drawn, with the folder's contents in place.
+            if ctx.cumulative_frame_nr() > 2 && !self.tabs[self.active].loading {
+                let _ = std::fs::write(f, "");
+                std::process::exit(0);
+            }
+            ctx.request_repaint();
+        }
         let restyle = self.applied.as_ref().is_none_or(|a| *a != self.cfg);
         if restyle {
             if self.applied.as_ref().is_none_or(|a| a.font != self.cfg.font) { apply_font(&ctx, &self.cfg.font); }
