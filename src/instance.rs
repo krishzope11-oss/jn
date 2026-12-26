@@ -10,9 +10,9 @@ pub fn claim(patient: bool, name: &str) -> Option<fs::File> {
     let _ = fs::create_dir_all(dir());
     let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir().with_file_name(name)).ok()?;
     // A restarting Glide needs a moment to let go.
-    for _ in 0..if patient { 125 } else { 3 } {
+    for _ in 0..if patient { 125 } else { 1 } {
         if f.try_lock().is_ok() { return Some(f); }
-        std::thread::sleep(Duration::from_millis(40));
+        if patient { std::thread::sleep(Duration::from_millis(40)); }
     }
     None
 }

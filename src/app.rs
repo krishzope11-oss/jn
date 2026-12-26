@@ -589,9 +589,10 @@ impl App {
         }
         #[cfg(windows)]
         {
-            let up = ctx.input(|i| i.key_released(K::V));
+            // Ask the key event itself: Ctrl may be up again by now.
+            let up = ctx.input(|i| i.events.iter().any(|e| matches!(e, Event::Key { key: K::V, pressed: false, modifiers, .. } if modifiers.ctrl)));
             let held = crate::shell::paste_held();
-            if crate::shell::has_files() && !self.v_down && (held || up && ctx.input(|i| i.modifiers.ctrl)) { self.acts.push(Act::Paste); }
+            if crate::shell::has_files() && !self.v_down && (held || up) { self.acts.push(Act::Paste); }
             self.v_down = held;
         }
         let mine = self.clip.as_ref().map(|(s, _)| paths_text(s));

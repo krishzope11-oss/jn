@@ -122,7 +122,7 @@ fn run(name: &str, options: eframe::NativeOptions, explicit: bool, make: eframe:
 /// Graphics problems end up in the same file as crashes.
 struct Logger;
 impl log::Log for Logger {
-    fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::max_level() }
+    fn enabled(&self, m: &log::Metadata) -> bool { m.level() <= log::Level::Error || m.level() <= log::max_level() && !m.target().starts_with("naga") }
     fn log(&self, r: &log::Record) { if self.enabled(r.metadata()) { log(&format!("{} {}: {}", r.level(), r.target(), r.args())); } }
     fn flush(&self) {}
 }

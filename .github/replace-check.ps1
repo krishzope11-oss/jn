@@ -63,7 +63,7 @@ Expect "closing hides it but keeps it running" ((Main) -and -not (Glide))
 
 # From here on, exactly what sign-in starts.
 Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force; Start-Sleep 1
-Start-Process "$env:LOCALAPPDATA\Programs\Glide\Glide.exe" -ArgumentList "--background"; Start-Sleep 7
+Start-Process "$env:LOCALAPPDATA\Programs\Glide\Glide.exe" -ArgumentList "--background --verbose"; Start-Sleep 7
 Expect "starts hidden at sign-in" ((Main) -and -not (Glide))
 $c0 = (Main).TotalProcessorTime.TotalSeconds; Start-Sleep 5
 "hidden: CPU $([math]::Round(((Main).TotalProcessorTime.TotalSeconds - $c0) / 5 * 100, 1))% of one core, memory $([int]((Main).WorkingSet64/1MB)) MB"
@@ -88,6 +88,8 @@ Gone "icon"
 Close-Glide
 $ms = Until "Fonts2" { New-Item "$env:TEMP\Fonts2" -ItemType Directory -Force | Out-Null; Invoke-Item "$env:TEMP\Fonts2" }
 Expect "double-click on a folder opens Glide ($ms ms)" ($ms -ge 0)
+
+Expect "and it is in front" ([W]::GetForegroundWindow() -eq (Glide))
 
 # Copy in Windows, paste in Glide, and back.
 Set-Content "$env:TEMP\from-windows.txt" "hello"
@@ -120,5 +122,5 @@ Start-Process explorer.exe "C:\Windows"; Start-Sleep 4
 Expect "after switching off, Explorer is back" ((Explorer $false).Count -eq 1)
 Close-Glide; Start-Sleep 1
 Expect "and closing Glide really ends it" (-not (Main))
-Get-Content "$env:APPDATA\Glide\error.log" -ErrorAction SilentlyContinue
+Get-Content "$env:APPDATA\Glide\error.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match "ERROR| shell|panick" } | Select-Object -First 60
 exit $bad

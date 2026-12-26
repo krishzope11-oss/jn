@@ -58,11 +58,11 @@ mod win {
         unsafe {
             let ex = GetWindowLongPtrW(h, GWL_EXSTYLE);
             if on {
-                SetWindowLongPtrW(h, GWL_EXSTYLE, ex | WS_EX_LAYERED as isize);
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex | (WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize);
                 SetLayeredWindowAttributes(h, 0, 0, LWA_ALPHA);
             } else {
                 SetLayeredWindowAttributes(h, 0, 255, LWA_ALPHA);
-                SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
+                SetWindowLongPtrW(h, GWL_EXSTYLE, ex & !((WS_EX_LAYERED | WS_EX_TRANSPARENT) as isize));
             }
         }
     }
@@ -118,9 +118,9 @@ mod win {
     fn take(h: isize, tx: &Tx) -> bool {
         let t = Instant::now();
         let alive = || unsafe { IsWindow(h as HWND) != 0 };
-        let (web, view, path) = loop {
+        let (_, _, path) = loop {
             if let Some(v) = view_of(h) { break v; }
-            if !alive() || t.elapsed() > Duration::from_secs(4) { return false; }
+            if !alive() || t.elapsed() > Duration::from_secs(10) { return false; }
             std::thread::sleep(Duration::from_millis(8));
         };
         let folder = if is_start_page(&path) { None } else {
@@ -136,11 +136,14 @@ mod win {
         // whole folder. Wait for that plus a moment, then let its window go.
         let (t, mut ready) = (Instant::now(), None);
         while t.elapsed() < Duration::from_secs(6) && alive() {
+            // Explorer may swap its view while loading, so look afresh.
+            let Some((web, view, _)) = view_of(h) else { std::thread::sleep(Duration::from_millis(25)); continue };
             let s: Vec<PathBuf> = selected(&view).iter().filter_map(|p| Some(dir.join(p.file_name()?))).collect();
+            log::debug!(target: "shell", "{} ms: state {:?}, selected {s:?}", t.elapsed().as_millis(), unsafe { web.ReadyState() }.map(|r| r.0));
             if !s.is_empty() { tx.send(Msg::OpenRequest { page: "files".into(), folder: Some(dir), select: s }); break; }
             // 4 is "complete".
             if ready.is_none() && unsafe { web.ReadyState() }.is_ok_and(|r| r.0 == 4) { ready = Some(Instant::now()); }
-            if ready.is_some_and(|r| r.elapsed() > Duration::from_millis(700)) { break; }
+            if ready.is_some_and(|r| r.elapsed() > Duration::from_millis(1500)) { break; }
             std::thread::sleep(Duration::from_millis(25));
         }
         true
