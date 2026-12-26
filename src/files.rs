@@ -83,10 +83,12 @@ pub fn list(dir: &Path) -> io::Result<Vec<Entry>> {
     let mut out = Vec::new();
     for e in fs::read_dir(dir)?.flatten() {
         let mut meta = e.metadata().ok();
+        // Hidden is about the link itself, not the folder it leads to.
+        let hidden = is_hidden(&e.file_name().to_string_lossy(), meta.as_ref());
         if meta.as_ref().is_some_and(|m| m.file_type().is_symlink()) {
             meta = fs::metadata(e.path()).ok().or(meta);
         }
-        out.push(Entry::new(e.path(), e.file_name().to_string_lossy().into_owned(), meta.as_ref()));
+        out.push(Entry { hidden, ..Entry::new(e.path(), e.file_name().to_string_lossy().into_owned(), meta.as_ref()) });
     }
     Ok(out)
 }
@@ -343,5 +345,13 @@ mod tests {
         let s = Instant::now();
         let n = ix.search("photo 199", 400).len();
         println!("search, {n} results: {:?}", s.elapsed());
+    }
+    /// The old compatibility links in the user's folder must stay out of sight.
+    #[cfg(windows)]
+    #[test]
+    #[ignore]
+    fn hidden_links_are_hidden() {
+        let all = list(&dirs::home_dir().unwrap()).unwrap();
+        assert!(all.iter().find(|e| e.name == "Application Data").unwrap().hidden);
     }
 }

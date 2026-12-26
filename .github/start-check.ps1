@@ -27,4 +27,48 @@ foreach ($a in @("", "--page settings", "--renderer directx", "--bar --preview",
   Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force
   Start-Sleep 1
 }
+
+"=== using the bar"
+Add-Type @"
+using System; using System.Runtime.InteropServices;
+public class In {
+  [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("user32.dll")] public static extern void mouse_event(uint f, uint x, uint y, uint d, IntPtr e);
+  [DllImport("user32.dll")] public static extern bool SetCursorPos(int x, int y);
+  [DllImport("user32.dll")] public static extern int GetWindowRgnBox(IntPtr h, out RECT r);
+  public struct RECT { public int L, T, R, B; }
+  public static int Height(IntPtr h) { RECT r; return GetWindowRgnBox(h, out r) == 0 ? -1 : r.B - r.T; }
+}
+"@
+$dir = "$env:APPDATA\Glide"
+Remove-Item $dir -Recurse -Force -ErrorAction SilentlyContinue
+New-Item $dir -ItemType Directory | Out-Null
+Set-Content "$dir\config.json" '{"bar": true}'
+Start-Process $Exe -ArgumentList "--bar"
+Start-Sleep 7
+function Bar { Get-Process | Where-Object { $_.Name -like "glide*" -and $_.MainWindowTitle -eq "Glide bar" } | Select-Object -First 1 }
+function Expect($what, $ok) { if ($ok) { "OK $what" } else { "FAIL $what"; $script:bad++ } }
+function Tall { [In]::Height((Bar).MainWindowHandle) }
+function Summon { [In]::keybd_event(0x12,0,0,0); [In]::keybd_event(0x20,0,0,0); [In]::keybd_event(0x20,0,2,0); [In]::keybd_event(0x12,0,2,0); Start-Sleep 2 }
+$idle = Tall; "idle height $idle"
+Expect "starts small" ($idle -gt 10 -and $idle -lt 80)
+$c0 = (Bar).TotalProcessorTime.TotalSeconds; Start-Sleep 5
+"idle CPU $([math]::Round(((Bar).TotalProcessorTime.TotalSeconds - $c0) / 5 * 100, 1))% of one core"
+Summon; Expect "Alt+Space opens it" ((Tall) -gt 150)
+[System.Windows.Forms.SendKeys]::SendWait("edge"); Start-Sleep 2
+Shot "typed"
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 1
+[System.Windows.Forms.SendKeys]::SendWait("{ESC}"); Start-Sleep 2
+Expect "Esc closes it" ((Tall) -eq $idle)
+$w = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds.Width
+[In]::SetCursorPos([int]($w / 2), 26) | Out-Null; Start-Sleep 1
+[In]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 80; [In]::mouse_event(4,0,0,0,0); Start-Sleep 2
+Expect "a click opens it" ((Tall) -gt 150)
+[In]::SetCursorPos([int]($w / 2), 500) | Out-Null; Start-Sleep 1
+[In]::mouse_event(2,0,0,0,0); Start-Sleep -Milliseconds 80; [In]::mouse_event(4,0,0,0,0); Start-Sleep 2
+Expect "a click elsewhere closes it" ((Tall) -eq $idle)
+Set-Content "$dir\config.json" '{"bar": false}'; Start-Sleep 4
+Expect "switching it off ends it" (-not (Bar))
+Get-Content "$dir\error.log" -ErrorAction SilentlyContinue
+Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force
 exit $bad
