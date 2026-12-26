@@ -1,9 +1,11 @@
 // No console window behind the app.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
 mod app;
+mod bar;
 mod bench;
 mod catalog;
 mod config;
+mod desk;
 mod explorer;
 mod files;
 mod icon;
@@ -41,11 +43,12 @@ fn main() {
     unsafe { windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(native_crash)); }
     let (mut start, mut page, mut note) = (None, Page::Files, None);
     let (mut bench, mut page_name, mut alone) = (None, String::new(), false);
+    let mut bar = false;
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
         if a == "--page" {
             page_name = args.next().and_then(|s| s.into_string().ok()).unwrap_or_default();
-            page = match Some(page_name.as_str()) {
+            page = match page_name.split('/').next() {
                 Some("settings") => Page::Settings,
                 Some("speed") => Page::Speed,
                 Some("customize") => Page::Customize,
@@ -54,6 +57,8 @@ fn main() {
             };
         } else if a == "--bench" {
             bench = args.next().map(PathBuf::from);
+        } else if ["--bar", "--again", "--opened", "--preview"].iter().any(|b| a == *b) {
+            bar = true;
         } else if a == "--verbose" {
         } else if a == "--new-window" {
             alone = true;
@@ -66,24 +71,41 @@ fn main() {
             }
         }
     }
+    if bar {
+        // One bar is enough. A restarted one waits for the old one to leave.
+        let Some(_lock) = instance::claim(explicit || std::env::args().any(|a| a == "--again"), "bar.lock") else { return };
+        let options = eframe::NativeOptions {
+            viewport: egui::ViewportBuilder::default().with_title("Glide bar").with_app_id("glide-bar").with_inner_size(bar::WINDOW).with_resizable(false)
+                .with_decorations(false).with_transparent(true).with_taskbar(false).with_has_shadow(false).with_active(false).with_always_on_top(),
+            ..graphics(directx)
+        };
+        return run("Glide bar", options, explicit, Box::new(|cc| Ok(Box::new(bar::Bar::new(cc)))));
+    }
     // Reuse the open window instead of adding another one.
     let _lock = if bench.is_none() && !alone {
-        let lock = instance::claim(explicit);
+        let lock = instance::claim(explicit, "lock");
         if lock.is_none() && instance::hand_over(start.as_ref(), &page_name) { return; }
         lock
     } else { None };
     let listen = _lock.is_some();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/glide.png")).unwrap_or_default();
-    let mut options = eframe::NativeOptions {
+    let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default().with_title("Glide").with_app_id("glide").with_inner_size([1180.0, 760.0]).with_min_inner_size([640.0, 420.0]).with_icon(icon),
         centered: true,
-        ..Default::default()
+        ..graphics(directx)
     };
+    run("Glide", options, explicit, Box::new(move |cc| Ok(Box::new(App::new(cc, start, page, note, bench, listen, page_name)))));
+}
+
+fn graphics(directx: bool) -> eframe::NativeOptions {
     #[cfg(windows)]
-    if directx { options.renderer = eframe::Renderer::Wgpu; } else { options.renderer = eframe::Renderer::Glow; }
-    #[cfg(not(windows))]
-    { let _ = directx; options.renderer = eframe::Renderer::Glow; }
-    if let Err(e) = eframe::run_native("Glide", options, Box::new(move |cc| Ok(Box::new(App::new(cc, start, page, note, bench, listen))))) {
+    if directx { return eframe::NativeOptions { renderer: eframe::Renderer::Wgpu, ..Default::default() }; }
+    let _ = directx;
+    eframe::NativeOptions { renderer: eframe::Renderer::Glow, ..Default::default() }
+}
+
+fn run(name: &str, options: eframe::NativeOptions, explicit: bool, make: eframe::AppCreator<'static>) {
+    if let Err(e) = eframe::run_native(name, options, make) {
         log(&e.to_string());
         failed(&e.to_string(), explicit);
     }

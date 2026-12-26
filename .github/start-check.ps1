@@ -15,12 +15,12 @@ function Shot($name) {
   $c = @{}; for ($x = 0; $x -lt $b.Width; $x += 9) { for ($y = 0; $y -lt $b.Height; $y += 9) { $c[$i.GetPixel($x, $y).ToArgb()] = 1 } }
   "colours on screen: $($c.Count)"
 }
-foreach ($a in @("", "--page settings", "--renderer directx")) {
+foreach ($a in @("", "--page settings", "--renderer directx", "--bar --preview", "--bar --opened", "--bar --opened --renderer directx")) {
   "=== start [$a]"
   Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
   if ($a) { Start-Process $Exe -ArgumentList $a } else { Start-Process $Exe }
   Start-Sleep 8
-  $w = Get-Process | Where-Object { $_.Name -like "glide*" -and $_.MainWindowTitle -eq "Glide" }
+  $w = Get-Process | Where-Object { $_.Name -like "glide*" -and $_.MainWindowTitle -like "Glide*" }
   if ($w) { "OK window, memory $([int]($w[0].WorkingSet64/1MB)) MB, responding $($w[0].Responding)" } else { "FAIL no window"; $bad++ }
   Shot ($a -replace "[^a-z]", "")
   if (Test-Path "$env:APPDATA\Glide\error.log") { Get-Content "$env:APPDATA\Glide\error.log" }

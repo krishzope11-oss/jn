@@ -58,7 +58,7 @@ impl Tab {
 pub enum Act {
     Go(PathBuf), NewTab(PathBuf), CloseTab(usize), Back, Forward, Up, Refresh, Open(PathBuf), OpenSelected,
     Copy, Cut, Paste, AskDelete, AskRename, AskNewFolder, Reveal(PathBuf), Terminal(PathBuf), CopyPath(PathBuf), Pin(PathBuf),
-    SelectAll, Resort, Refilter, Search, Page(Page), Setting(usize), Tweak(usize, bool), RestartExplorer, Inline(Option<Inline>), Takeover(bool), Bench, Wallpaper(PathBuf), Startup(usize, bool), AskUninstall(usize), Mouse(winsys::Mouse), Power(usize, u32), Reindex, Toast(String), Fail(String), Palette,
+    SelectAll, Resort, Refilter, Search, Page(Page), Setting(usize), Tweak(usize, bool), RestartExplorer, Inline(Option<Inline>), Takeover(bool), Bar(bool), Bench, Wallpaper(PathBuf), Startup(usize, bool), AskUninstall(usize), Mouse(winsys::Mouse), Power(usize, u32), Reindex, Toast(String), Fail(String), Palette,
 }
 
 pub enum Dialog { Rename(PathBuf, String), NewFolder(String), Delete(Vec<PathBuf>), Restart, Uninstall(winsys::Installed) }
@@ -110,7 +110,7 @@ pub struct App {
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>, bench_flag: Option<PathBuf>, listen: bool) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>, bench_flag: Option<PathBuf>, listen: bool, page_name: String) -> App {
         let cfg_path = Config::file();
         let (cfg, warn) = Config::load(&cfg_path);
         let (tx, rx) = channel();
@@ -127,10 +127,11 @@ impl App {
             panel: None, data: None, apps_query: String::new(), takeover: winsys::takeover_on(), bench: None, benching: false, bench_flag,
         };
         app.new_tab(start);
+        if let Some(p) = crate::panels::from_page(&page_name) { app.run(Act::Inline(Some(p))); }
         if listen {
             crate::instance::listen(app.tx.clone());
             // Running a newer download? Update the copy that folders open with.
-            if app.takeover { if let Err(e) = winsys::install_copy() { app.toast(e, true); } }
+            if app.takeover || app.cfg.bar { if let Err(e) = winsys::install_copy() { app.toast(e, true); } }
         }
         for m in [warn, extra].into_iter().flatten() { app.toast(m, true); }
         app
@@ -265,10 +266,11 @@ impl App {
                     if let Some(p) = folder {
                         self.page = Page::Files;
                         match self.tabs.iter().position(|t| t.path == p) { Some(i) => self.active = i, None => self.new_tab(p) }
-                    } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
+                    } else if let Some(p) = crate::panels::from_page(&page) { self.run(Act::Inline(Some(p))); } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
+                Msg::Summon | Msg::HotkeyTaken | Msg::Apps(_) => {} // only for the bar
                 Msg::Panel(d) => self.data = Some(d),
                 Msg::Bench(r) => { self.benching = false; self.bench = Some(r); }
                 Msg::IndexReady => {
@@ -415,6 +417,17 @@ impl App {
                     Err(e) => self.toast(e, true),
                 }
                 self.takeover = winsys::takeover_on();
+            }
+            Act::Bar(on) => {
+                self.cfg.asked_bar = true;
+                self.cfg.bar = on;
+                // The bar reads this file, and leaves by itself when it's switched off.
+                self.save();
+                let r = crate::desk::set_autostart(on).and_then(|_| if on { crate::desk::launch_bar() } else { Ok(()) });
+                match r {
+                    Ok(()) => self.toast(if on { "The Glide bar is on" } else { "The Glide bar is off" }.into(), false),
+                    Err(e) => { self.cfg.bar = false; self.save(); self.toast(e, true); }
+                }
             }
             Act::Bench => if !self.benching {
                 self.benching = true;

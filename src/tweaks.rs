@@ -183,6 +183,10 @@ mod tests {
     #[ignore]
     fn every_tweak_round_trips() {
         for t in TWEAKS {
+            let found: Vec<_> = t.regs.iter().map(|r| sys::read(r.key, r.name)).collect();
+            // Some are already on, for example on Windows Server. Start from off.
+            if t.is_on() { t.disable(None).unwrap(); }
+            assert!(!t.is_on(), "{}", t.id);
             let start: Vec<_> = t.regs.iter().map(|r| sys::read(r.key, r.name)).collect();
             let saved = t.enable().unwrap();
             assert_eq!(saved, start, "{}", t.id);
@@ -196,7 +200,7 @@ mod tests {
             let again = t.enable().unwrap();
             t.disable(Some(&again)).unwrap();
             assert!(!t.is_on(), "{}", t.id);
-            t.disable(Some(&start)).unwrap();
+            t.put(&found).unwrap();
         }
     }
 }

@@ -46,6 +46,9 @@ impl Theme {
 pub enum View { List, Grid }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Hotkey { AltSpace, CtrlSpace, Off }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub enum SortBy { Name, Modified, Kind, Size }
 
 /// A registry value as it was before Glide touched it. `None` = it didn't exist.
@@ -83,6 +86,10 @@ pub struct Config {
     pub index_roots: Vec<PathBuf>,
     pub index_skip: Vec<String>,
     pub index_minutes: u32,
+    pub bar: bool,
+    pub bar_bottom: bool,
+    pub bar_hotkey: Hotkey,
+    pub asked_bar: bool,
     pub asked_takeover: bool,
     pub tweak_originals: BTreeMap<String, Vec<Original>>,
 }
@@ -121,6 +128,10 @@ impl Default for Config {
             index_skip: ["node_modules", ".git", "target", "$Recycle.Bin", "System Volume Information", "WinSxS", "__pycache__", "Temp"]
                 .map(String::from).to_vec(),
             index_minutes: 15,
+            bar: false,
+            bar_bottom: false,
+            bar_hotkey: Hotkey::AltSpace,
+            asked_bar: false,
             asked_takeover: false,
             tweak_originals: BTreeMap::new(),
         }

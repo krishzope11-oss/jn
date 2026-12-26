@@ -6,9 +6,9 @@ fn dir() -> PathBuf { Config::file().with_file_name("inbox") }
 
 /// `Some(lock)` if this is the first Glide. Keep the file alive while running.
 /// `patient`: this copy replaces one that is just closing, so wait for it.
-pub fn claim(patient: bool) -> Option<fs::File> {
+pub fn claim(patient: bool, name: &str) -> Option<fs::File> {
     let _ = fs::create_dir_all(dir());
-    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir().with_file_name("lock")).ok()?;
+    let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir().with_file_name(name)).ok()?;
     // A restarting Glide needs a moment to let go.
     for _ in 0..if patient { 125 } else { 3 } {
         if f.try_lock().is_ok() { return Some(f); }

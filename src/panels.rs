@@ -33,6 +33,9 @@ const PANELS: [(Panel, &str, &str, &str); 6] = [
 
 pub fn for_target(t: &str) -> Option<Panel> { PANELS.iter().find(|p| p.3 == t).map(|p| p.0) }
 
+/// "settings/Power" and the like, as the bar asks for them.
+pub fn from_page(s: &str) -> Option<Panel> { let n = s.strip_prefix("settings/")?; PANELS.iter().map(|p| p.0).find(|p| format!("{p:?}") == n) }
+
 fn choice(m: u32) -> String { match m { 0 => "Never".into(), 60 => "1 hour".into(), m if m % 60 == 0 => format!("{} hours", m / 60), 1 => "1 minute".into(), m => format!("{m} minutes") } }
 
 impl App {
@@ -48,8 +51,42 @@ impl App {
         }));
     }
 
-    /// Asked once, on the Files page.
+    pub fn bar_card(&mut self, ui: &mut Ui, pal: &Pal) {
+        card(ui, pal, |ui| {
+            ui.horizontal(|ui| {
+                let w = ui.available_width() - 60.0;
+                ui.allocate_ui_with_layout(vec2(w, 40.0), Layout::top_down(Align::Min), |ui| {
+                    ui.set_width(w);
+                    ui.label(RichText::new("Floating bar").strong());
+                    ui.add(Label::new(RichText::new("A small pill on top of your screen that opens into search, volume, music keys and quick settings. Starts with Windows. Your taskbar stays as it is.").size(pal.fs * 0.86).color(pal.muted)).wrap());
+                });
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| if switch(ui, pal, self.cfg.bar, cfg!(windows)).clicked() { self.acts.push(Act::Bar(!self.cfg.bar)); });
+            });
+            if self.cfg.bar { ui.horizontal(|ui| {
+                use crate::config::Hotkey::*;
+                ui.label("Place");
+                ui.selectable_value(&mut self.cfg.bar_bottom, false, "Top");
+                ui.selectable_value(&mut self.cfg.bar_bottom, true, "Bottom");
+                ui.add_space(16.0);
+                ui.label("Shortcut");
+                for (k, n) in [(AltSpace, "Alt+Space"), (CtrlSpace, "Ctrl+Space"), (Off, "None")] { ui.selectable_value(&mut self.cfg.bar_hotkey, k, n); }
+            }); }
+        });
+    }
+
+    /// Asked once each, on the Files page.
     pub fn takeover_hint(&mut self, ui: &mut Ui, pal: &Pal) {
+        if cfg!(windows) && !self.cfg.asked_bar && !self.cfg.bar {
+            ui.add_space(4.0);
+            Frame::new().fill(mix(pal.bg, pal.accent, 0.16)).corner_radius(pal.r).inner_margin(Margin::symmetric(14, 6)).show(ui, |ui| ui.horizontal(|ui| {
+                ui.label("New: a floating bar for search and quick settings. It starts with Windows.");
+                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                    if ui.button("Not now").clicked() { self.cfg.asked_bar = true; }
+                    if accent_button(ui, pal, "Turn on").clicked() { self.acts.push(Act::Bar(true)); }
+                });
+            }));
+            return;
+        }
         if !cfg!(windows) || self.cfg.asked_takeover || self.takeover { return; }
         ui.add_space(4.0);
         Frame::new().fill(mix(pal.bg, pal.accent, 0.16)).corner_radius(pal.r).inner_margin(Margin::symmetric(14, 6)).show(ui, |ui| ui.horizontal(|ui| {

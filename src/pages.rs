@@ -77,6 +77,7 @@ impl App {
                 for i in tw { self.tweak_row(ui, pal, i); }
                 return;
             }
+            self.bar_card(ui, pal);
             self.takeover_card(ui, pal);
             self.inline_cards(ui, pal);
             let pins: Vec<usize> = self.cfg.pinned_settings.iter().filter_map(|t| self.settings.iter().position(|s| s.target == t)).collect();
@@ -129,7 +130,7 @@ impl App {
                         for i in &rec { if !self.tweak_on[*i] { self.acts.push(Act::Tweak(*i, true)); } }
                     }
                     let mine: Vec<usize> = (0..TWEAKS.len()).filter(|i| self.cfg.tweak_originals.contains_key(TWEAKS[*i].id)).collect();
-                    if (!mine.is_empty() || self.takeover) && ui.button("Undo everything Glide changed").clicked() { if self.takeover { self.acts.push(Act::Takeover(false)); } for i in mine { self.acts.push(Act::Tweak(i, false)); } }
+                    if (!mine.is_empty() || self.takeover || self.cfg.bar) && ui.button("Undo everything Glide changed").clicked() { if self.takeover { self.acts.push(Act::Takeover(false)); } if self.cfg.bar { self.acts.push(Act::Bar(false)); } for i in mine { self.acts.push(Act::Tweak(i, false)); } }
                     if ui.button("Restart Windows Explorer").clicked() { self.acts.push(Act::RestartExplorer); }
                 });
                 if self.needs_restart { ui.label(RichText::new("Restart Windows Explorer to see every change. A few also need you to sign out and back in.").color(pal.accent)); }
@@ -150,6 +151,7 @@ impl App {
         heading(ui, pal, "Customize", "Changes show instantly and save by themselves.");
         ScrollArea::vertical().auto_shrink([false, false]).show(ui, |ui| {
             ui.set_max_width(ui.available_width() - 12.0);
+            self.bar_card(ui, pal);
             section(ui, pal, "Theme");
             ui.horizontal_wrapped(|ui| {
                 for t in Theme::presets() {
@@ -277,7 +279,7 @@ impl App {
                 if ui.button("Reset look and options").clicked() {
                     // Keep what the user collected, and the values needed to undo tweaks.
                     let old = self.cfg.clone();
-                    self.cfg = Config { pinned: old.pinned, pinned_settings: old.pinned_settings, index_roots: old.index_roots, start_folder: old.start_folder, asked_takeover: old.asked_takeover, tweak_originals: old.tweak_originals, ..Config::default() };
+                    self.cfg = Config { pinned: old.pinned, pinned_settings: old.pinned_settings, index_roots: old.index_roots, start_folder: old.start_folder, asked_takeover: old.asked_takeover, asked_bar: old.asked_bar, bar: old.bar, bar_bottom: old.bar_bottom, bar_hotkey: old.bar_hotkey, tweak_originals: old.tweak_originals, ..Config::default() };
                     self.acts.push(Act::Resort);
                 }
                 if ui.button("Open settings file").clicked() { self.acts.push(Act::Open(Config::file())); }

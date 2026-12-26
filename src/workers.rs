@@ -12,6 +12,11 @@ pub enum Msg {
     Thumb(PathBuf, Option<(ColorImage, [u32; 2])>),
     Text(PathBuf, Option<String>),
     IndexReady,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Summon,
+    #[cfg_attr(not(windows), allow(dead_code))]
+    HotkeyTaken,
+    Apps(Vec<(String, PathBuf)>),
     OpenRequest { page: String, folder: Option<PathBuf> },
     Panel(crate::panels::Data),
     Bench(Vec<crate::bench::Row>),

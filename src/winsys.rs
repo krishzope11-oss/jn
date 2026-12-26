@@ -73,6 +73,12 @@ mod win {
         let (me, to) = (std::env::current_exe().map_err(|e| e.to_string())?, home_exe());
         if fs::canonicalize(&me).ok() == fs::canonicalize(&to).ok() && to.exists() { return Ok(to); }
         fs::create_dir_all(to.parent().unwrap()).map_err(|e| e.to_string())?;
+        let stamp = |p: &Path| fs::metadata(p).ok().map(|m| (m.len(), m.modified().ok()));
+        if to.exists() && stamp(&me) == stamp(&to) { return Ok(to); }
+        // A running program can't be overwritten, but it can be renamed.
+        let old = to.with_file_name("Glide.old.exe");
+        let _ = fs::remove_file(&old);
+        if to.exists() { let _ = fs::rename(&to, &old); }
         fs::copy(&me, &to).map_err(|e| format!("Couldn't copy Glide to {}: {e}", to.display()))?;
         Ok(to)
     }

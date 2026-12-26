@@ -3,7 +3,7 @@ on:
   push:
     branches: ["claude/**", main]
 permissions:
-  contents: write
+  contents: read
 concurrency: { group: "win-${{ github.ref }}", cancel-in-progress: true }
 jobs:
   build:
@@ -18,15 +18,36 @@ jobs:
             target
           key: win-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
       - run: cargo build --release --locked
-      - run: cargo test --release --locked -- --include-ignored --skip speed --nocapture --test-threads 1
       - name: Start it
         shell: pwsh
         run: ./.github/start-check.ps1 -Exe target\release\glide.exe
-      # Reached only if everything above worked.
-      - name: Publish Glide.exe
-        shell: bash
-        run: |
-          cp target/release/glide.exe Glide.exe
+      - uses: actions/upload-artifact@v4
+        with: { name: glide, path: target/release/glide.exe }
+  test:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            target
+          key: win-test-${{ hashFiles('Cargo.lock', '.cargo/config.toml') }}
+      # The registry tests change real settings, which is fine on a throwaway machine.
+      - run: cargo test --locked -- --include-ignored --skip speed --nocapture --test-threads 1
+  # Reached only if it really started and every test passed.
+  publish:
+    needs: [build, test]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: glide, path: new }
+      - run: |
+          mv new/glide.exe Glide.exe && rmdir new
           git config user.name "$(git log -1 --format=%an)"
           git config user.email "$(git log -1 --format=%ae)"
           git add -f Glide.exe
