@@ -43,7 +43,9 @@ jobs:
     permissions:
       contents: write
     steps:
+      # The branch may have moved on while this ran.
       - uses: actions/checkout@v4
+        with: { ref: "${{ github.ref_name }}" }
       - uses: actions/download-artifact@v4
         with: { name: glide, path: new }
       - run: |

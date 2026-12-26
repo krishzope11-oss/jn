@@ -8,6 +8,12 @@ A fast, good-looking file explorer and settings hub for Windows 10 and 11, writt
 - **Speed up**: switches that make Windows Explorer and menus quicker. Each one can be undone; the previous value is remembered.
 - **Customize**: 9 themes, your own colours, font, sizes, corner roundness, and which parts are shown. Themes can be copied and shared as text.
 
+## Floating bar
+
+A small pill at the top (or bottom) of your screen. Click it or press `Alt+Space` and it opens into search for apps, files and settings, plus volume, music keys, dark mode, Wi-Fi, your folders and lock. `Esc` or a click elsewhere closes it. It hides while something runs full screen.
+
+Turn it on under **Customize > Floating bar**. It then starts with Windows. Your taskbar stays as it is. Turn it off before deleting Glide.
+
 ## Use it instead of Windows Explorer
 
 Turn on **Settings > Use Glide instead of Windows Explorer**. Folders, drives and `Win+E` then open in the Glide window that's already open. Glide copies itself to `%LOCALAPPDATA%\Programs\Glide` so this keeps working if you move the download. **Turn it off before deleting Glide**, or folders won't open.
@@ -53,12 +59,8 @@ cargo build --release
 
 The app is `target\release\glide.exe`. Run `cargo test` for the tests.
 
-## Build on Linux for Windows
+Every push is also built on a Windows machine by GitHub Actions. `Glide.exe` here is replaced only after its windows really opened there and all tests passed.
 
-```bash
-sudo apt install mingw-w64
-rustup target add x86_64-pc-windows-gnu
-cargo build --release --target x86_64-pc-windows-gnu
-```
+Don't ship a build made on Linux with mingw: one crashed at launch on real Windows although it ran in Wine.
 
 Settings are kept in `%APPDATA%\Glide\config.json`. Before deleting Glide, use **Speed up > Undo everything Glide changed** to put your old Windows values back.
