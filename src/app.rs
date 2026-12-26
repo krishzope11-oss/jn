@@ -157,6 +157,7 @@ impl App {
                     Err(e) => app.toast(e, true),
                 }
             }
+            if app.takeover { winsys::repair_win_e(); }
             if app.takeover { crate::shell::replace(true, &app.tx); }
         }
         for m in [warn, extra].into_iter().flatten() { app.toast(m, true); }
@@ -300,6 +301,10 @@ impl App {
                         self.page = Page::Files;
                         match self.tabs.iter().position(|t| t.path == p) { Some(i) => { self.active = i; self.load(); } None if idle => self.navigate(p), None => self.new_tab(p) }
                         self.tab().want = select;
+                    } else if page == "new" {
+                        // Like a new Explorer window, but as a tab.
+                        self.page = Page::Files;
+                        if !idle { let p = self.start_folder(); self.new_tab(p); }
                     } else if let Some(v) = page.strip_prefix("replace/") { self.run(Act::Takeover(v == "on")); } else if let Some(p) = crate::panels::from_page(&page) { self.run(Act::Inline(Some(p))); } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Focus);
@@ -353,6 +358,8 @@ impl App {
         self.clip.is_some()
     }
 
+    fn start_folder(&self) -> PathBuf { Some(self.cfg.start_folder.clone()).filter(|p| p.is_dir()).unwrap_or_else(|| Config::default().start_folder) }
+
     /// Closing puts it out of sight; the next folder then opens at once.
     fn put_away(&mut self) {
         crate::shell::hide();
@@ -366,7 +373,7 @@ impl App {
         self.active = 0;
         self.tab().back.clear();
         self.tab().fwd.clear();
-        let p = Some(self.cfg.start_folder.clone()).filter(|p| p.is_dir()).unwrap_or_else(|| Config::default().start_folder);
+        let p = self.start_folder();
         self.navigate(p);
         if self.cfg != self.saved { self.save(); }
     }

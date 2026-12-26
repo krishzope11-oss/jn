@@ -68,6 +68,24 @@ mod win {
 
     /// Up to 0.3, folders were pointed at Glide in the registry. That broke
     /// "Show in folder" in other programs, so it is only ever undone now.
+    /// Remove what 0.3 may have left on Win+E, which would stop it from working.
+    pub fn repair_win_e() {
+        let ours = matches!(sys::read(WIN_E, ""), Some(Val::Text(s)) if s.contains("Glide.exe"));
+        if !ours && sys::read(WIN_E, "DelegateExecute") != Some(Val::Text(String::new())) { return; }
+        let _ = sys::write(WIN_E, "", None).and_then(|_| sys::write(WIN_E, "DelegateExecute", None));
+        prune(WIN_E);
+    }
+    /// An empty per-user key could still hide the Windows one, so remove what's empty.
+    fn prune(leaf: &str) {
+        let hk = RegKey::predef(HKEY_CURRENT_USER);
+        let mut k = leaf;
+        while k.len() > r"Software\Classes\".len() {
+            let empty = hk.open_subkey(k).is_ok_and(|r| r.enum_keys().next().is_none() && r.enum_values().next().is_none());
+            if !empty || hk.delete_subkey(k).is_err() { break; }
+            k = match k.rfind('\\') { Some(i) => &k[..i], None => break };
+        }
+    }
+
     pub fn old_takeover_on() -> bool { sys::read(DIR, "") == Some(Val::Text("glide".into())) }
 
     /// Copy this program to a permanent place, so moving the download can't break folders.
@@ -96,15 +114,7 @@ mod win {
             let _ = hk.delete_subkey(format!(r"{root}\glide\command"));
             let _ = hk.delete_subkey(format!(r"{root}\glide"));
         }
-        // An empty per-user key could still hide the Windows one, so remove what's empty.
-        for leaf in [DIR, DRIVE, WIN_E] {
-            let mut k = leaf;
-            while k.len() > r"Software\Classes\".len() {
-                let empty = hk.open_subkey(k).is_ok_and(|r| r.enum_keys().next().is_none() && r.enum_values().next().is_none());
-                if !empty || hk.delete_subkey(k).is_err() { break; }
-                k = match k.rfind('\\') { Some(i) => &k[..i], None => break };
-            }
-        }
+        for leaf in [DIR, DRIVE, WIN_E] { prune(leaf); }
         Ok(())
     }
 
@@ -249,6 +259,7 @@ mod other {
     pub fn install_copy() -> Result<PathBuf, String> { Err(NO.into()) }
     pub fn home_exe() -> PathBuf { PathBuf::new() }
     pub fn old_takeover_on() -> bool { false }
+    pub fn repair_win_e() {}
     pub fn old_takeover_undo(_: Option<&Vec<Original>>) -> Result<(), String> { Err(NO.into()) }
     pub fn allow_focus() {}
     pub fn startup_apps() -> Vec<StartupApp> { vec![StartupApp { name: "Example".into(), command: "example --quiet".into(), on: true, mine: true, folder: false }] }

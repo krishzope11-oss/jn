@@ -1,6 +1,6 @@
 [package]
 name = "glide"
-version = "0.4.0"
+version = "0.4.1"
 edition = "2021"
 description = "A fast, customizable file explorer and Windows settings hub"
 

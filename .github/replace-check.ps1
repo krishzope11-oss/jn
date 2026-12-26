@@ -13,6 +13,7 @@ public class W {
   [DllImport("user32.dll")] static extern bool IsWindowVisible(IntPtr h);
   [DllImport("user32.dll")] static extern int GetWindowLong(IntPtr h, int i);
   [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr h, out uint p);
+  [DllImport("user32.dll")] public static extern bool ShowWindow(IntPtr h, int c);
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
@@ -73,7 +74,10 @@ Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
 # Start from what Glide 0.3 left behind; it must be cleaned up and switched over.
 $old = "HKCU:\Software\Classes\Directory\shell"
 New-Item "$old\glide\command" -Force | Out-Null; Set-Item $old "glide"; Set-Item "$old\glide\command" '"C:\x\Glide.exe" "%1"'
+$we = "HKCU:\Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}\shell\opennewwindow\command"
+New-Item $we -Force | Out-Null; New-ItemProperty $we -Name DelegateExecute -Value "" | Out-Null
 Start-Process $Exe; Start-Sleep 7
+Expect "0.3's Win+E change is gone" (-not (Test-Path $we))
 Expect "0.3's registry change is gone" (-not (Test-Path "$old\glide") -and (Get-ItemProperty $old -ErrorAction SilentlyContinue)."(default)" -ne "glide")
 "start entry: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Glide files')"
 Close-Glide
@@ -118,6 +122,16 @@ $ms = Until (Split-Path $env:USERPROFILE -Leaf) { Start-Process explorer.exe }
 Expect "the File Explorer icon opens Glide ($ms ms)" ($ms -ge 0)
 Gone "icon"
 Close-Glide
+function WinE { [W]::keybd_event(0x5B,0,1,0); [W]::keybd_event(0x45,0,0,0); Start-Sleep -Milliseconds 60; [W]::keybd_event(0x45,0,2,0); [W]::keybd_event(0x5B,0,3,0) }
+$user = Split-Path $env:USERPROFILE -Leaf
+$ms = Until $user { WinE }
+Expect "Win+E opens Glide ($ms ms)" ($ms -ge 0)
+Gone "Win+E"
+Expect "Win+E puts it in front" ([W]::GetForegroundWindow() -eq (Glide))
+WinE; Start-Sleep 3
+Gone "Win+E again"
+Shot "winetwice"
+Close-Glide
 $ms = Until "Fonts2" { New-Item "$env:TEMP\Fonts2" -ItemType Directory -Force | Out-Null; Invoke-Item "$env:TEMP\Fonts2" }
 Expect "double-click on a folder opens Glide ($ms ms)" ($ms -ge 0)
 
@@ -142,6 +156,15 @@ Shot "recyclebin"
 Explorer $true | ForEach-Object { [W]::PostMessage($_, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
 [W]::keybd_event(0x10,0,0,0); Start-Process explorer.exe "C:\Windows"; Start-Sleep 4; [W]::keybd_event(0x10,0,2,0)
 Expect "holding Shift gives the real Explorer" ((Explorer $false).Count -eq 1)
+# Stand-in for the window newer Windows 11 prepares unseen: hidden before Glide
+# starts, shown later without ever being created again.
+Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force
+$pre = (Explorer $false)[0]; [W]::ShowWindow($pre, 0) | Out-Null; Start-Sleep 1
+Start-Process "$env:LOCALAPPDATA\Programs\Glide\Glide.exe" -ArgumentList "--background --verbose"; Start-Sleep 6
+$ms = Until "Windows" { [W]::ShowWindow($pre, 5) | Out-Null }
+Expect "a prepared window lands in Glide when shown ($ms ms)" ($ms -ge 0)
+Gone "prepared"
+Close-Glide
 Explorer $true | ForEach-Object { [W]::PostMessage($_, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
 
 Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force; Start-Sleep 1

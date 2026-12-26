@@ -22,9 +22,9 @@ pub use win::*;
 mod win {
     use super::*;
     use crate::{tweaks::{sys, Val}, winsys, workers::{Msg, Tx}};
-    use std::{sync::{atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering::Relaxed}, mpsc::{channel, Sender}, OnceLock}, time::{Duration, Instant}};
+    use std::{sync::{atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering::Relaxed}, mpsc::{channel, Sender}, Mutex, OnceLock}, time::{Duration, Instant}};
     use windows::{core::Interface, Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::{CoCreateInstance, CoInitializeEx, StructuredStorage::PROPVARIANT, CLSCTX_ALL, COINIT_MULTITHREADED}, Variant::VARIANT}, UI::Shell::{Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, ShellWindows}}};
-    use windows_sys::Win32::{Foundation::*, System::{DataExchange::*, Memory::*}, UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::{DragQueryFileW, DROPFILES}, WindowsAndMessaging::*}};
+    use windows_sys::Win32::{Foundation::*, Graphics::Dwm::*, System::{DataExchange::*, Memory::*}, UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::{DragQueryFileW, DROPFILES}, WindowsAndMessaging::*}};
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
     static ON: AtomicBool = AtomicBool::new(false);
@@ -85,7 +85,10 @@ mod win {
         let (send, caught) = channel::<isize>();
         let _ = CAUGHT.set(send);
         std::thread::spawn(|| unsafe {
-            SetWinEventHook(EVENT_OBJECT_CREATE, EVENT_OBJECT_CREATE, std::ptr::null_mut(), Some(created), 0, 0, WINEVENT_OUTOFCONTEXT);
+            EnumWindows(Some(note_open), 0);
+            for (a, b) in [(EVENT_OBJECT_CREATE, EVENT_OBJECT_SHOW), (EVENT_OBJECT_UNCLOAKED, EVENT_OBJECT_UNCLOAKED)] {
+                SetWinEventHook(a, b, std::ptr::null_mut(), Some(event), 0, 0, WINEVENT_OUTOFCONTEXT);
+            }
             let mut m: MSG = std::mem::zeroed();
             while GetMessageW(&mut m, std::ptr::null_mut(), 0, 0) > 0 { DispatchMessageW(&m); }
         });
@@ -105,15 +108,49 @@ mod win {
         });
     }
 
-    unsafe extern "system" fn created(_: HWINEVENTHOOK, _: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
-        if object != OBJID_WINDOW || child != 0 || !ON.load(Relaxed) { return; }
+    /// Explorer windows already dealt with, so none is ever taken twice.
+    static SEEN: Mutex<Vec<isize>> = Mutex::new(Vec::new());
+
+    unsafe fn is_explorer(h: HWND) -> bool {
         let mut c = [0u16; 16];
         let n = GetClassNameW(h, c.as_mut_ptr(), 16).max(0) as usize;
-        if String::from_utf16_lossy(&c[..n]) != "CabinetWClass" { return; }
+        String::from_utf16_lossy(&c[..n]) == "CabinetWClass"
+    }
+    /// Windows can keep a prepared window hidden or "cloaked" until it's wanted.
+    unsafe fn on_screen(h: HWND) -> bool {
+        let mut cloaked = 0u32;
+        DwmGetWindowAttribute(h, DWMWA_CLOAKED as u32, &mut cloaked as *mut u32 as _, 4);
+        IsWindowVisible(h) != 0 && cloaked == 0
+    }
+    unsafe extern "system" fn note_open(h: HWND, _: LPARAM) -> windows_sys::core::BOOL {
+        if is_explorer(h) && on_screen(h) { SEEN.lock().unwrap().push(h as isize); }
+        1
+    }
+
+    unsafe extern "system" fn event(_: HWINEVENTHOOK, what: u32, h: HWND, object: i32, child: i32, _: u32, _: u32) {
+        if object != OBJID_WINDOW || child != 0 { return; }
+        let id = h as isize;
+        if what == EVENT_OBJECT_DESTROY { SEEN.lock().unwrap().retain(|s| *s != id); return; }
+        if !ON.load(Relaxed) || !matches!(what, EVENT_OBJECT_CREATE | EVENT_OBJECT_SHOW | EVENT_OBJECT_UNCLOAKED) || !is_explorer(h) { return; }
+        if SEEN.lock().unwrap().contains(&id) { return; }
         // Holding Shift opens the real one.
-        if now() < PASS_UNTIL.load(Relaxed) || GetAsyncKeyState(VK_SHIFT as i32) < 0 { return; }
-        ghost(h as isize, true);
-        if let Some(s) = CAUGHT.get() { let _ = s.send(h as isize); }
+        let pass = now() < PASS_UNTIL.load(Relaxed) || GetAsyncKeyState(VK_SHIFT as i32) < 0;
+        log::debug!(target: "shell", "explorer window {id:#x}: event {what:#x}, on screen {}, pass {pass}", on_screen(h));
+        if !on_screen(h) {
+            if pass { return; }
+            // Unseen from the start, so nothing flashes. One that is only being
+            // prepared must not stay that way, in case Glide ends before it's used.
+            ghost(id, true);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(1500));
+                if !SEEN.lock().unwrap().contains(&id) && unsafe { IsWindow(id as HWND) } != 0 { ghost(id, false); }
+            });
+            return;
+        }
+        SEEN.lock().unwrap().push(id);
+        if pass { ghost(id, false); return; }
+        ghost(id, true);
+        if let Some(s) = CAUGHT.get() { let _ = s.send(id); }
     }
 
     /// Show this Explorer window's folder in Glide. False if Glide can't.
@@ -132,7 +169,7 @@ mod win {
             Some(p)
         };
         show();
-        tx.send(Msg::OpenRequest { page: "files".into(), folder: folder.clone(), select: vec![] });
+        tx.send(Msg::OpenRequest { page: if folder.is_some() { "files" } else { "new" }.into(), folder: folder.clone(), select: vec![] });
         let Some(dir) = folder else { return true };
         // "Show in folder" marks a file, but only once Explorer has read the
         // whole folder. Wait for that plus a moment, then let its window go.
