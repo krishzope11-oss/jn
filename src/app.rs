@@ -241,8 +241,11 @@ impl App {
         self.searcher.ask(PALETTE_TAB, self.palette.gen, self.palette.query.clone(), self.index.clone());
     }
 
-    fn receive(&mut self) {
+    /// True if anything arrived.
+    fn receive(&mut self) -> bool {
+        let mut any = false;
         while let Ok(m) = self.rx.try_recv() {
+            any = true;
             let hidden = self.cfg.show_hidden;
             match m {
                 Msg::Listed { tab, gen, res } => {
@@ -315,6 +318,7 @@ impl App {
                 }
             }
         }
+        any
     }
 
     fn job(&mut self, f: impl FnOnce() -> (Result<String, String>, Vec<PathBuf>) + Send + 'static) {
@@ -828,7 +832,10 @@ fn terminal(dir: &Path) -> Result<(), String> {
 
 impl eframe::App for App {
     /// Also runs while hidden, unlike `ui`.
-    fn logic(&mut self, _: &Context, _: &mut eframe::Frame) { self.receive(); }
+    fn logic(&mut self, ctx: &Context, _: &mut eframe::Frame) {
+        // This may run without drawing afterwards, so ask for a drawing.
+        if self.receive() { ctx.request_repaint(); }
+    }
 
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();

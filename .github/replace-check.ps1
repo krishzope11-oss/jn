@@ -95,6 +95,7 @@ Close-Glide
 $ms = Until "System32" { Start-Process explorer.exe "/select,C:\Windows\System32\notepad.exe" }
 Expect "show in folder lands in Glide ($ms ms)" ($ms -ge 0)
 Gone "select"
+Start-Sleep 2
 Shot "replaceselect"
 function Selected($what) {
   [System.Windows.Forms.Clipboard]::Clear(); [System.Windows.Forms.SendKeys]::SendWait("^c"); Start-Sleep 1
@@ -110,6 +111,7 @@ Selected "big folder, app"
 Close-Glide
 $ms = Until "Windows" { [W]::Reveal("C:\Windows\notepad.exe") | Out-Null }
 Gone "reveal small"
+Start-Sleep 1; Shot "replacereveal"
 Selected "small folder, app"
 Close-Glide
 $ms = Until (Split-Path $env:USERPROFILE -Leaf) { Start-Process explorer.exe }
