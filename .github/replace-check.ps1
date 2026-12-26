@@ -70,7 +70,11 @@ while ($t.ElapsedMilliseconds -lt 9000) {
 Explorer $true | ForEach-Object { [W]::PostMessage($_, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
 
 Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
-Start-Process $Exe -ArgumentList "--replace on"; Start-Sleep 7
+# Start from what Glide 0.3 left behind; it must be cleaned up and switched over.
+$old = "HKCU:\Software\Classes\Directory\shell"
+New-Item "$old\glide\command" -Force | Out-Null; Set-Item $old "glide"; Set-Item "$old\glide\command" '"C:\x\Glide.exe" "%1"'
+Start-Process $Exe; Start-Sleep 7
+Expect "0.3's registry change is gone" (-not (Test-Path "$old\glide") -and (Get-ItemProperty $old -ErrorAction SilentlyContinue)."(default)" -ne "glide")
 "start entry: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Glide files')"
 Close-Glide
 Expect "closing hides it but keeps it running" ((Main) -and -not (Glide))

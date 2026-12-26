@@ -45,7 +45,7 @@ impl App {
             ui.allocate_ui_with_layout(vec2(w, 40.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(w);
                 ui.label(RichText::new("Make Glide the file explorer").strong());
-                ui.add(Label::new(RichText::new("Every folder opens here: from the desktop, the File Explorer icon on the taskbar, Win+E and other programs. It waits in the background from sign-in, so closing it only hides it. Hold Shift while opening a folder to get the Windows one. Turn this off before deleting Glide.").size(pal.fs * 0.86).color(pal.muted)).wrap());
+                ui.add(Label::new(RichText::new("Every folder opens here: from the desktop, the File Explorer icon on the taskbar, Win+E and other programs. It waits in the background from sign-in, so closing it only hides it. Hold Shift while opening a folder to get the Windows one.").size(pal.fs * 0.86).color(pal.muted)).wrap());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if switch(ui, pal, self.takeover, cfg!(windows)).clicked() { self.acts.push(Act::Takeover(!self.takeover)); });
         }));

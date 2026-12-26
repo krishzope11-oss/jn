@@ -43,6 +43,8 @@ mod win {
         sys::write(RUN, "Glide files", v.as_ref())
     }
 
+    pub fn autostarts() -> bool { sys::read(RUN, "Glide files").is_some() }
+
     /// Let Explorer itself open for the next `ms`.
     pub fn let_explorer_open(ms: i64) { PASS_UNTIL.store(now() + ms, Relaxed); }
 

@@ -151,7 +151,13 @@ impl App {
             crate::instance::listen(app.tx.clone());
             // Running a newer download? Update the copy that folders open with.
             if app.takeover || app.cfg.bar { if let Err(e) = winsys::install_copy() { app.toast(e, true); } }
-            if app.takeover { let _ = crate::shell::set_autostart(true); crate::shell::replace(true, &app.tx); }
+            if winsys::old_takeover_on() {
+                match winsys::old_takeover_undo(app.cfg.tweak_originals.get(winsys::TAKEOVER)) {
+                    Ok(()) => { app.cfg.tweak_originals.remove(winsys::TAKEOVER); app.save(); app.acts.push(Act::Takeover(true)); }
+                    Err(e) => app.toast(e, true),
+                }
+            }
+            if app.takeover { crate::shell::replace(true, &app.tx); }
         }
         for m in [warn, extra].into_iter().flatten() { app.toast(m, true); }
         app
@@ -474,10 +480,10 @@ impl App {
             }
             Act::Takeover(on) => {
                 self.cfg.asked_takeover = true;
-                let r = if on { winsys::takeover_enable().map(|b| { self.cfg.tweak_originals.entry(winsys::TAKEOVER.into()).or_insert(b); }) }
-                    else { winsys::takeover_disable(self.cfg.tweak_originals.get(winsys::TAKEOVER)).map(|_| { self.cfg.tweak_originals.remove(winsys::TAKEOVER); }) };
+                let r = if on { winsys::install_copy().and_then(|_| crate::shell::set_autostart(true)) }
+                    else { crate::shell::set_autostart(false) };
                 match r {
-                    Ok(()) => { if let Err(e) = crate::shell::set_autostart(on) { self.toast(e, true); } self.save(); self.toast(if on { "Glide is now your file explorer" } else { "Folders open in Windows Explorer again" }.into(), false); }
+                    Ok(()) => { self.save(); self.toast(if on { "Glide is now your file explorer" } else { "Folders open in Windows Explorer again" }.into(), false); }
                     Err(e) => self.toast(e, true),
                 }
                 self.takeover = winsys::takeover_on();

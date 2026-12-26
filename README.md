@@ -14,11 +14,13 @@ A small pill at the top (or bottom) of your screen. Click it or press `Alt+Space
 
 Turn it on under **Customize > Floating bar**. It then starts with Windows. Your taskbar stays as it is. Turn it off before deleting Glide.
 
-## Use it instead of Windows Explorer
+## Use it instead of File Explorer
 
-Turn on **Settings > Use Glide instead of Windows Explorer**. Folders, drives and `Win+E` then open in the Glide window that's already open. Glide copies itself to `%LOCALAPPDATA%\Programs\Glide` so this keeps working if you move the download. **Turn it off before deleting Glide**, or folders won't open.
+Turn on **Settings > Make Glide the file explorer**. Glide then waits hidden in the background from sign-in. When anything opens a File Explorer window (the taskbar icon, `Win+E`, the desktop, "Show in folder" in a browser), Glide shows that folder in its place. Closing it only hides it.
 
-Windows doesn't allow everything to be redirected: the Explorer icon on the taskbar (unpin it and pin Glide), programs that start `explorer.exe` themselves, and `Win+I` still open the Windows versions. The desktop and taskbar are part of Explorer and keep running.
+Nothing in Windows is changed for this. If Glide isn't running, or you hold `Shift` while opening a folder, the normal Explorer opens.
+
+Still Windows: the desktop and taskbar, Open and Save boxes in other programs, the Recycle Bin, Control Panel, zip files, phones and `Win+I`.
 
 Installed apps, startup apps, power, mouse, PC details and the look of Windows can be changed inside Glide. Other settings open their Windows page.
 

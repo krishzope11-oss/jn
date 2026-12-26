@@ -64,9 +64,11 @@ mod win {
         dirs::data_local_dir().unwrap_or_default().join(r"Programs\Glide\Glide.exe")
     }
 
-    pub fn takeover_on() -> bool {
-        sys::read(DIR, "") == Some(Val::Text("glide".into())) && home_exe().exists()
-    }
+    pub fn takeover_on() -> bool { crate::shell::autostarts() && home_exe().exists() }
+
+    /// Up to 0.3, folders were pointed at Glide in the registry. That broke
+    /// "Show in folder" in other programs, so it is only ever undone now.
+    pub fn old_takeover_on() -> bool { sys::read(DIR, "") == Some(Val::Text("glide".into())) }
 
     /// Copy this program to a permanent place, so moving the download can't break folders.
     pub fn install_copy() -> Result<PathBuf, String> {
@@ -83,25 +85,7 @@ mod win {
         Ok(to)
     }
 
-    pub fn takeover_enable() -> Result<Vec<Original>, String> {
-        let exe = install_copy()?;
-        let before: Vec<Original> = SAVED.iter().map(|(k, n)| sys::read(k, n)).collect();
-        let open = Val::Text(format!("\"{}\" \"%1\"", exe.display()));
-        let text = |s: &str| Val::Text(s.into());
-        let r = (|| {
-            for root in [DIR, DRIVE] {
-                sys::write(&format!(r"{root}\glide\command"), "", Some(&open))?;
-                sys::write(&format!(r"{root}\glide"), "", Some(&text("Open in Glide")))?;
-                sys::write(root, "", Some(&text("glide")))?;
-            }
-            sys::write(WIN_E, "", Some(&Val::Text(format!("\"{}\"", exe.display()))))?;
-            sys::write(WIN_E, "DelegateExecute", Some(&text("")))
-        })();
-        if let Err(e) = r { let _ = takeover_disable(Some(&before)); return Err(e); }
-        Ok(before)
-    }
-
-    pub fn takeover_disable(saved: Option<&Vec<Original>>) -> Result<(), String> {
+    pub fn old_takeover_undo(saved: Option<&Vec<Original>>) -> Result<(), String> {
         let ours = |v: &Val| matches!(v, Val::Text(s) if s == "glide" || s.contains("Glide.exe"));
         for (i, (k, n)) in SAVED.iter().enumerate() {
             let v = saved.and_then(|s| s.get(i)).cloned().flatten().filter(|v| !ours(v));
@@ -264,8 +248,8 @@ mod other {
     pub fn takeover_on() -> bool { false }
     pub fn install_copy() -> Result<PathBuf, String> { Err(NO.into()) }
     pub fn home_exe() -> PathBuf { PathBuf::new() }
-    pub fn takeover_enable() -> Result<Vec<Original>, String> { Err(NO.into()) }
-    pub fn takeover_disable(_: Option<&Vec<Original>>) -> Result<(), String> { Err(NO.into()) }
+    pub fn old_takeover_on() -> bool { false }
+    pub fn old_takeover_undo(_: Option<&Vec<Original>>) -> Result<(), String> { Err(NO.into()) }
     pub fn allow_focus() {}
     pub fn startup_apps() -> Vec<StartupApp> { vec![StartupApp { name: "Example".into(), command: "example --quiet".into(), on: true, mine: true, folder: false }] }
     pub fn set_startup(_: &StartupApp, _: bool) -> Result<(), String> { Err(NO.into()) }
@@ -305,16 +289,21 @@ mod tests {
     #[cfg(windows)]
     #[test]
     #[ignore]
-    fn takeover_round_trips() {
+    fn old_takeover_is_undone() {
         use crate::tweaks::sys;
         const D: &str = r"Software\Classes\Directory\shell";
         const W: &str = r"Software\Classes\CLSID\{52205fd8-5dfb-447d-801a-d0b52f2e83e1}";
         let hk = winreg::RegKey::predef(winreg::enums::HKEY_CURRENT_USER);
-        sys::write(D, "", Some(&Val::Text("other".into()))).unwrap();
-        let saved = takeover_enable().unwrap();
-        assert!(takeover_on());
-        takeover_disable(Some(&saved)).unwrap();
-        assert!(!takeover_on());
+        // As 0.3 left it.
+        let glide = Val::Text(r"C:\x\Glide.exe".into());
+        sys::write(D, "", Some(&Val::Text("glide".into()))).unwrap();
+        sys::write(&format!(r"{D}\glide\command"), "", Some(&glide)).unwrap();
+        sys::write(&format!(r"{W}\shell\opennewwindow\command"), "", Some(&glide)).unwrap();
+        assert!(old_takeover_on());
+        let mut saved = vec![None; 8];
+        saved[0] = Some(Val::Text("other".into()));
+        old_takeover_undo(Some(&saved)).unwrap();
+        assert!(!old_takeover_on());
         assert_eq!(sys::read(D, ""), Some(Val::Text("other".into())));
         assert!(hk.open_subkey(format!(r"{D}\glide")).is_err() && hk.open_subkey(W).is_err());
         sys::write(D, "", None).unwrap();
