@@ -5,11 +5,12 @@ use std::{fs, path::PathBuf, time::Duration};
 fn dir() -> PathBuf { Config::file().with_file_name("inbox") }
 
 /// `Some(lock)` if this is the first Glide. Keep the file alive while running.
-pub fn claim() -> Option<fs::File> {
+/// `patient`: this copy replaces one that is just closing, so wait for it.
+pub fn claim(patient: bool) -> Option<fs::File> {
     let _ = fs::create_dir_all(dir());
     let f = fs::OpenOptions::new().create(true).truncate(false).write(true).open(dir().with_file_name("lock")).ok()?;
     // A restarting Glide needs a moment to let go.
-    for _ in 0..3 {
+    for _ in 0..if patient { 125 } else { 3 } {
         if f.try_lock().is_ok() { return Some(f); }
         std::thread::sleep(Duration::from_millis(40));
     }
@@ -22,7 +23,15 @@ pub fn hand_over(folder: Option<&PathBuf>, page: &str) -> bool {
     let id = format!("{}-{}", std::process::id(), chrono::Local::now().timestamp_micros());
     let tmp = dir().join(format!("{id}.tmp"));
     let text = format!("{page}\n{}", folder.map(|p| p.display().to_string()).unwrap_or_default());
-    fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, dir().join(format!("{id}.open")))).is_ok()
+    let ask = dir().join(format!("{id}.open"));
+    if fs::write(&tmp, text).and_then(|_| fs::rename(&tmp, &ask)).is_err() { return false; }
+    // Only leave if the other copy really took it; it may be stuck.
+    for _ in 0..60 {
+        std::thread::sleep(Duration::from_millis(50));
+        if !ask.exists() { return true; }
+    }
+    let _ = fs::remove_file(ask);
+    false
 }
 
 pub fn listen(tx: Tx) {

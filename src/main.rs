@@ -37,6 +37,8 @@ fn main() {
         // A failed background job must not take the app down.
         if std::thread::current().id() == main_thread { failed(&msg, explicit); }
     }));
+    #[cfg(windows)]
+    unsafe { windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(native_crash)); }
     let (mut start, mut page, mut note) = (None, Page::Files, None);
     let (mut bench, mut page_name, mut alone) = (None, String::new(), false);
     let mut args = std::env::args_os().skip(1);
@@ -66,7 +68,7 @@ fn main() {
     }
     // Reuse the open window instead of adding another one.
     let _lock = if bench.is_none() && !alone {
-        let lock = instance::claim();
+        let lock = instance::claim(explicit);
         if lock.is_none() && instance::hand_over(start.as_ref(), &page_name) { return; }
         lock
     } else { None };
@@ -119,6 +121,16 @@ fn failed(msg: &str, explicit: bool) {
     let short: String = msg.chars().take(500).collect();
     fatal(&format!("Glide had to stop.\n\n{short}\n\nDetails are saved in:\n{}", log_file().display()));
     std::process::exit(1);
+}
+
+/// Crashes inside a driver or Windows itself, which Rust can't report.
+#[cfg(windows)]
+unsafe extern "system" fn native_crash(p: *const windows_sys::Win32::System::Diagnostics::Debug::EXCEPTION_POINTERS) -> i32 {
+    let r = &*(*p).ExceptionRecord;
+    let msg = format!("Windows error {:#x} at {:p}", r.ExceptionCode as u32, r.ExceptionAddress);
+    log(&msg);
+    failed(&msg, std::env::args().any(|a| a == "--renderer"));
+    1
 }
 
 #[cfg(windows)]
