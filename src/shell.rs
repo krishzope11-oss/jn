@@ -23,7 +23,7 @@ mod win {
     use super::*;
     use crate::{tweaks::{sys, Val}, winsys, workers::{Msg, Tx}};
     use std::{sync::{atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering::Relaxed}, mpsc::{channel, Sender}, OnceLock}, time::{Duration, Instant}};
-    use windows::{core::Interface, Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::{CoCreateInstance, CoInitializeEx, StructuredStorage::PROPVARIANT, CLSCTX_ALL, COINIT_MULTITHREADED}, Variant::VARIANT}, UI::Shell::{Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, ShellWindows}}};
+    use windows::{core::Interface, Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::{CoCreateInstance, CoInitializeEx, StructuredStorage::PROPVARIANT, CLSCTX_ALL, COINIT_MULTITHREADED}, Variant::VARIANT}, UI::Shell::{Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, READYSTATE_COMPLETE, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, ShellWindows}}};
     use windows_sys::Win32::{Foundation::*, System::{DataExchange::*, Memory::*}, UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::{DragQueryFileW, DROPFILES}, WindowsAndMessaging::*}};
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -118,7 +118,7 @@ mod win {
     fn take(h: isize, tx: &Tx) -> bool {
         let t = Instant::now();
         let alive = || unsafe { IsWindow(h as HWND) != 0 };
-        let (view, path) = loop {
+        let (web, view, path) = loop {
             if let Some(v) = view_of(h) { break v; }
             if !alive() || t.elapsed() > Duration::from_secs(4) { return false; }
             std::thread::sleep(Duration::from_millis(8));
@@ -131,18 +131,21 @@ mod win {
         };
         show();
         tx.send(Msg::OpenRequest { page: "files".into(), folder: folder.clone(), select: vec![] });
-        if folder.is_none() { return true; }
-        // "Show in folder" marks a file once the listing is ready.
-        let t = Instant::now();
-        while t.elapsed() < Duration::from_millis(900) && alive() {
-            let s = selected(&view);
-            if !s.is_empty() { tx.send(Msg::OpenRequest { page: "files".into(), folder, select: s }); break; }
+        let Some(dir) = folder else { return true };
+        // "Show in folder" marks a file, but only once Explorer has read the
+        // whole folder. Wait for that plus a moment, then let its window go.
+        let (t, mut ready) = (Instant::now(), None);
+        while t.elapsed() < Duration::from_secs(6) && alive() {
+            let s: Vec<PathBuf> = selected(&view).iter().filter_map(|p| Some(dir.join(p.file_name()?))).collect();
+            if !s.is_empty() { tx.send(Msg::OpenRequest { page: "files".into(), folder: Some(dir), select: s }); break; }
+            if ready.is_none() && unsafe { web.ReadyState() }.is_ok_and(|r| r == READYSTATE_COMPLETE) { ready = Some(Instant::now()); }
+            if ready.is_some_and(|r| r.elapsed() > Duration::from_millis(700)) { break; }
             std::thread::sleep(Duration::from_millis(25));
         }
         true
     }
 
-    fn view_of(h: isize) -> Option<(IShellFolderViewDual, String)> {
+    fn view_of(h: isize) -> Option<(IWebBrowser2, IShellFolderViewDual, String)> {
         unsafe {
             let all: IShellWindows = CoCreateInstance(&ShellWindows, None, CLSCTX_ALL).ok()?;
             (0..all.Count().ok()?).find_map(|i| {
@@ -150,7 +153,7 @@ mod win {
                 if w.HWND().ok()?.0 as isize != h { return None; }
                 let v: IShellFolderViewDual = w.Document().ok()?.cast().ok()?;
                 let p = v.Folder().ok()?.cast::<Folder2>().ok()?.Self_().ok()?.Path().ok()?.to_string();
-                (!p.is_empty()).then_some((v, p))
+                (!p.is_empty()).then_some((w, v, p))
             })
         }
     }

@@ -43,7 +43,7 @@ function Shot($name) {
 }
 function Expect($what, $ok) { if ($ok) { "OK $what" } else { "FAIL $what"; $script:bad++ } }
 function Main { Get-Process | Where-Object { $_.Name -like "glide*" } | Select-Object -First 1 }
-function Glide { $g = Main; if ($g) { [W]::Find($null, $g.Id, $false) | Select-Object -First 1 } }
+function Glide { $g = Main; if ($g) { [W]::Find([NullString]::Value, $g.Id, $false) | Select-Object -First 1 } }
 function Explorer($all) { @([W]::Find("CabinetWClass", 0, $all)) }
 # Wait until Glide shows a window with this title; reports the time taken.
 function Until($title, $act) {
@@ -53,7 +53,7 @@ function Until($title, $act) {
   return -1
 }
 function Close-Glide { $h = Glide; if ($h) { [W]::PostMessage($h, 0x10, 0, 0) | Out-Null }; Start-Sleep -Milliseconds 900 }
-function Gone($what) { Start-Sleep -Milliseconds 1500; Expect "no Explorer window left ($what)" ((Explorer $true).Count -eq 0) }
+function Gone($what) { Start-Sleep -Milliseconds 700; for ($i = 0; $i -lt 28 -and (Explorer $true).Count; $i++) { Start-Sleep -Milliseconds 200 }; "Explorer gone after ~$(700 + $i * 200) ms"; Expect "no Explorer window left ($what)" ((Explorer $true).Count -eq 0) }
 
 Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
 Start-Process $Exe -ArgumentList "--replace on"; Start-Sleep 7
@@ -78,6 +78,9 @@ $ms = Until "System32" { Start-Process explorer.exe "/select,C:\Windows\System32
 Expect "show in folder lands in Glide ($ms ms)" ($ms -ge 0)
 Gone "select"
 Shot "replaceselect"
+[System.Windows.Forms.Clipboard]::Clear(); [System.Windows.Forms.SendKeys]::SendWait("^c"); Start-Sleep 1
+$got = [System.Windows.Forms.Clipboard]::GetFileDropList() -join ", "
+Expect "the shown file is selected ($got)" ($got -like "*\notepad.exe")
 Close-Glide
 $ms = Until (Split-Path $env:USERPROFILE -Leaf) { Start-Process explorer.exe }
 Expect "the File Explorer icon opens Glide ($ms ms)" ($ms -ge 0)
