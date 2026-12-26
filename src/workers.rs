@@ -17,7 +17,7 @@ pub enum Msg {
     #[cfg_attr(not(windows), allow(dead_code))]
     HotkeyTaken,
     Apps(Vec<(String, PathBuf)>),
-    OpenRequest { page: String, folder: Option<PathBuf> },
+    OpenRequest { page: String, folder: Option<PathBuf>, select: Vec<PathBuf> },
     Panel(crate::panels::Data),
     Bench(Vec<crate::bench::Row>),
 }

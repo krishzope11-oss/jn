@@ -71,6 +71,8 @@ impl Bar {
             match cc.window_handle().map(|h| h.as_raw()) { Ok(RawWindowHandle::Win32(h)) => h.hwnd.get(), _ => 0 }
         };
         #[cfg(windows)]
+        desk::off_taskbar(hwnd);
+        #[cfg(windows)]
         desk::hide_for_fullscreen(hwnd);
         let (done, apps_tx) = (tx.clone(), tx.clone());
         apps_tx.spawn(|| Msg::Apps(desk::start_menu()));
@@ -102,6 +104,8 @@ impl Bar {
     fn housekeeping(&mut self) -> bool {
         if self.checked.elapsed() < Duration::from_millis(900) { return false; }
         self.checked = Instant::now();
+        #[cfg(windows)]
+        desk::off_taskbar(self.hwnd);
         let t = mtime(&self.cfg_path);
         if t != self.cfg_time {
             self.cfg_time = t;

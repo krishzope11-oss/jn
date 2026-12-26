@@ -44,8 +44,8 @@ impl App {
             let w = ui.available_width() - 60.0;
             ui.allocate_ui_with_layout(vec2(w, 40.0), Layout::top_down(Align::Min), |ui| {
                 ui.set_width(w);
-                ui.label(RichText::new("Use Glide instead of Windows Explorer").strong());
-                ui.add(Label::new(RichText::new("Folders, drives and Win+E open in this window. The Explorer icon on the taskbar can't be redirected, so unpin it and pin Glide. Turn this off before deleting Glide.").size(pal.fs * 0.86).color(pal.muted)).wrap());
+                ui.label(RichText::new("Make Glide the file explorer").strong());
+                ui.add(Label::new(RichText::new("Every folder opens here: from the desktop, the File Explorer icon on the taskbar, Win+E and other programs. It waits in the background from sign-in, so closing it only hides it. Hold Shift while opening a folder to get the Windows one. Turn this off before deleting Glide.").size(pal.fs * 0.86).color(pal.muted)).wrap());
             });
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| if switch(ui, pal, self.takeover, cfg!(windows)).clicked() { self.acts.push(Act::Takeover(!self.takeover)); });
         }));
@@ -90,7 +90,7 @@ impl App {
         if !cfg!(windows) || self.cfg.asked_takeover || self.takeover { return; }
         ui.add_space(4.0);
         Frame::new().fill(mix(pal.bg, pal.accent, 0.16)).corner_radius(pal.r).inner_margin(Margin::symmetric(14, 6)).show(ui, |ui| ui.horizontal(|ui| {
-            ui.label("Open folders in Glide instead of Windows Explorer?");
+            ui.label("Replace File Explorer? Every folder then opens here, also from the taskbar icon.");
             ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                 if ui.button("Not now").clicked() { self.cfg.asked_takeover = true; }
                 if accent_button(ui, pal, "Turn on").clicked() { self.acts.push(Act::Takeover(true)); }

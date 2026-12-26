@@ -86,6 +86,16 @@ mod win {
         }
     }
 
+    /// Tool windows never get a taskbar button or a place in Alt+Tab, also
+    /// after being hidden and shown again.
+    pub fn off_taskbar(hwnd: isize) {
+        unsafe {
+            let ex = GetWindowLongPtrW(hwnd as HWND, GWL_EXSTYLE);
+            let want = (ex | WS_EX_TOOLWINDOW as isize) & !(WS_EX_APPWINDOW as isize);
+            if ex != want { SetWindowLongPtrW(hwnd as HWND, GWL_EXSTYLE, want); }
+        }
+    }
+
     pub fn focus(hwnd: isize) { unsafe { SetForegroundWindow(hwnd as HWND); } }
 
     /// The system-wide shortcut. Reports whether it could be registered.

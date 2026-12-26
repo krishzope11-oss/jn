@@ -23,6 +23,17 @@ jobs:
         run: ./.github/start-check.ps1 -Exe target\release\glide.exe
       - uses: actions/upload-artifact@v4
         with: { name: glide, path: target/release/glide.exe }
+  replace:
+    needs: build
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with: { name: glide, path: new }
+      - name: Replace File Explorer
+        shell: pwsh
+        run: ./.github/replace-check.ps1 -Exe new\glide.exe
   test:
     runs-on: windows-latest
     timeout-minutes: 30
@@ -38,7 +49,7 @@ jobs:
       - run: cargo test --locked -- --include-ignored --skip speed --nocapture --test-threads 1
   # Reached only if it really started and every test passed.
   publish:
-    needs: [build, test]
+    needs: [build, replace, test]
     runs-on: ubuntu-latest
     permissions:
       contents: write

@@ -30,6 +30,8 @@ fn glide_once(args: &[&str]) -> Option<f64> {
 }
 
 pub fn run(home: PathBuf, ix: Arc<Index>) -> Vec<Row> {
+    // Time the real Explorer, even while Glide stands in for it.
+    crate::shell::let_explorer_open(120_000);
     let h = home.display().to_string();
     let rounds = |f: &dyn Fn() -> Option<f64>| median((0..ROUNDS).map_while(|_| { let r = f(); std::thread::sleep(Duration::from_millis(400)); r }).collect());
     let mut out = vec![
@@ -47,6 +49,7 @@ pub fn run(home: PathBuf, ix: Arc<Index>) -> Vec<Row> {
         out.push(Row { name: "Read and sort 5,000 files".into(), glide: list, windows: None, compared: false });
     }
     let _ = fs::remove_dir_all(&tmp);
+    crate::shell::let_explorer_open(0);
     let n = ix.count.load(std::sync::atomic::Ordering::Relaxed);
     let t = Instant::now();
     ix.search("report", 100);

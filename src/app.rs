@@ -107,10 +107,19 @@ pub struct App {
     pub bench: Option<Vec<crate::bench::Row>>,
     pub benching: bool,
     bench_flag: Option<PathBuf>,
+    /// The main Glide, which later launches talk to.
+    main: bool,
+    /// Drawing its first frames unseen before it hides.
+    warming: bool,
+    /// Hidden since the last use, so the next folder replaces what's shown.
+    idle: bool,
+    title: String,
+    #[cfg(windows)]
+    v_down: bool,
 }
 
 impl App {
-    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>, bench_flag: Option<PathBuf>, listen: bool, page_name: String) -> App {
+    pub fn new(cc: &eframe::CreationContext<'_>, start: Option<PathBuf>, page: Page, extra: Option<String>, bench_flag: Option<PathBuf>, listen: bool, page_name: String, background: bool) -> App {
         let cfg_path = Config::file();
         let (cfg, warn) = Config::load(&cfg_path);
         let (tx, rx) = channel();
@@ -125,13 +134,24 @@ impl App {
             toasts: vec![], dialog: None, busy: 0, palette: Palette::default(), settings: catalog::all(), settings_query: String::new(),
             tweak_on: TWEAKS.iter().map(|t| t.is_on()).collect(), needs_restart: false, acts: vec![], focus_search: false,
             panel: None, data: None, apps_query: String::new(), takeover: winsys::takeover_on(), bench: None, benching: false, bench_flag,
+            main: listen, warming: background, idle: background, title: String::new(),
+            #[cfg(windows)]
+            v_down: false,
         };
+        #[cfg(windows)]
+        {
+            use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+            if let Ok(RawWindowHandle::Win32(h)) = cc.window_handle().map(|h| h.as_raw()) { crate::shell::set_main(h.hwnd.get()); }
+        }
+        if background { crate::shell::ghost(crate::shell::main(), true); }
         app.new_tab(start);
+        if let Some(v) = page_name.strip_prefix("replace/") { app.acts.push(Act::Takeover(v == "on")); }
         if let Some(p) = crate::panels::from_page(&page_name) { app.run(Act::Inline(Some(p))); }
         if listen {
             crate::instance::listen(app.tx.clone());
             // Running a newer download? Update the copy that folders open with.
             if app.takeover || app.cfg.bar { if let Err(e) = winsys::install_copy() { app.toast(e, true); } }
+            if app.takeover { let _ = crate::shell::set_autostart(true); crate::shell::replace(true, &app.tx); }
         }
         for m in [warn, extra].into_iter().flatten() { app.toast(m, true); }
         app
@@ -261,12 +281,15 @@ impl App {
                     self.thumbs.insert(p, v);
                 }
                 Msg::Text(p, s) => if self.text.as_ref().is_some_and(|(q, _)| *q == p) { self.text = Some((p, s)); },
-                Msg::OpenRequest { page, folder } => {
+                Msg::OpenRequest { page, folder, select } => {
                     self.palette.open = false;
+                    let idle = std::mem::take(&mut self.idle);
+                    refresh_drives(&self.tx);
                     if let Some(p) = folder {
                         self.page = Page::Files;
-                        match self.tabs.iter().position(|t| t.path == p) { Some(i) => self.active = i, None => self.new_tab(p) }
-                    } else if let Some(p) = crate::panels::from_page(&page) { self.run(Act::Inline(Some(p))); } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
+                        match self.tabs.iter().position(|t| t.path == p) { Some(i) => { self.active = i; self.load(); } None if idle => self.navigate(p), None => self.new_tab(p) }
+                        self.tab().want = select;
+                    } else if let Some(v) = page.strip_prefix("replace/") { self.run(Act::Takeover(v == "on")); } else if let Some(p) = crate::panels::from_page(&page) { self.run(Act::Inline(Some(p))); } else if let Some((p, ..)) = PAGES.iter().find(|(_, _, n)| n.to_lowercase().starts_with(&page) && !page.is_empty()) { self.run(Act::Page(*p)); }
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Minimized(false));
                     self.tx.ctx.send_viewport_cmd(ViewportCommand::Focus);
                 }
@@ -302,6 +325,38 @@ impl App {
             let res = if errs.is_empty() { Ok(format!("{word} {}", count(ok.len()))) } else { Err(format!("{word} {}. {}", count(ok.len()), errs.join("; "))) };
             (res, ok)
         });
+    }
+
+    /// On Windows this is shared with the desktop and other programs.
+    pub fn clipboard(&self) -> Option<(Vec<PathBuf>, bool)> {
+        #[cfg(windows)]
+        return crate::shell::clip_files();
+        #[cfg(not(windows))]
+        self.clip.clone()
+    }
+    pub fn can_paste(&self) -> bool {
+        #[cfg(windows)]
+        return crate::shell::has_files();
+        #[cfg(not(windows))]
+        self.clip.is_some()
+    }
+
+    /// Closing puts it out of sight; the next folder then opens at once.
+    fn put_away(&mut self) {
+        crate::shell::hide();
+        self.idle = true;
+        self.palette.open = false;
+        self.dialog = None;
+        self.toasts.clear();
+        self.page = Page::Files;
+        self.panel = None;
+        self.tabs.truncate(1);
+        self.active = 0;
+        self.tab().back.clear();
+        self.tab().fwd.clear();
+        let p = Some(self.cfg.start_folder.clone()).filter(|p| p.is_dir()).unwrap_or_else(|| Config::default().start_folder);
+        self.navigate(p);
+        if self.cfg != self.saved { self.save(); }
     }
 
     fn selection(&self) -> Vec<PathBuf> {
@@ -362,13 +417,20 @@ impl App {
             Act::Copy | Act::Cut => {
                 let (s, cut) = (self.selection(), matches!(a, Act::Cut));
                 if s.is_empty() { return; }
+                #[cfg(windows)]
+                if !crate::shell::set_clip_files(&s, cut) { return self.toast("Another program is using the clipboard. Try again.".into(), true); }
+                #[cfg(not(windows))]
                 self.tx.ctx.copy_text(paths_text(&s));
                 self.toast(format!("{} {}", if cut { "Ready to move" } else { "Copied" }, count(s.len())), false);
                 self.clip = Some((s, cut));
             }
-            Act::Paste => if let Some((s, cut)) = self.clip.clone() {
+            Act::Paste => if let Some((s, cut)) = self.clipboard() {
                 if self.tab().global() { return self.toast("Clear the search first, then paste into a folder".into(), true); }
-                if cut { self.clip = None; }
+                if cut {
+                    self.clip = None;
+                    #[cfg(windows)]
+                    crate::shell::clear_clip();
+                }
                 self.paste_into(s, cut);
             },
             Act::AskDelete => {
@@ -413,10 +475,11 @@ impl App {
                 let r = if on { winsys::takeover_enable().map(|b| { self.cfg.tweak_originals.entry(winsys::TAKEOVER.into()).or_insert(b); }) }
                     else { winsys::takeover_disable(self.cfg.tweak_originals.get(winsys::TAKEOVER)).map(|_| { self.cfg.tweak_originals.remove(winsys::TAKEOVER); }) };
                 match r {
-                    Ok(()) => { self.save(); self.toast(if on { "Folders and Win+E now open in Glide" } else { "Folders open in Windows Explorer again" }.into(), false); }
+                    Ok(()) => { if let Err(e) = crate::shell::set_autostart(on) { self.toast(e, true); } self.save(); self.toast(if on { "Glide is now your file explorer" } else { "Folders open in Windows Explorer again" }.into(), false); }
                     Err(e) => self.toast(e, true),
                 }
                 self.takeover = winsys::takeover_on();
+                if self.main { crate::shell::replace(self.takeover, &self.tx); }
             }
             Act::Bar(on) => {
                 self.cfg.asked_bar = true;
@@ -524,6 +587,13 @@ impl App {
             let t = self.tab();
             if t.query.is_empty() { t.selected.clear(); } else { t.query.clear(); self.acts.push(Act::Search); }
         }
+        #[cfg(windows)]
+        {
+            let up = ctx.input(|i| i.key_released(K::V));
+            let held = crate::shell::paste_held();
+            if crate::shell::has_files() && !self.v_down && (held || up && ctx.input(|i| i.modifiers.ctrl)) { self.acts.push(Act::Paste); }
+            self.v_down = held;
+        }
         let mine = self.clip.as_ref().map(|(s, _)| paths_text(s));
         let events = ctx.input(|i| i.events.clone());
         for e in events {
@@ -531,6 +601,7 @@ impl App {
                 Event::Copy => self.acts.push(Act::Copy),
                 Event::Cut => self.acts.push(Act::Cut),
                 // Paste files only while our own copy is still what's on the clipboard.
+                Event::Paste(_) if cfg!(windows) => {}
                 Event::Paste(s) => if mine.as_ref().is_some_and(|m| m.replace('\r', "") == s.replace('\r', "")) { self.acts.push(Act::Paste) }
                     else { self.toast("Nothing copied in Glide to paste".into(), false) },
                 Event::Text(s) if !s.trim().is_empty() => { self.tab().query.push_str(&s); self.focus_search = true; self.acts.push(Act::Search); }
@@ -562,12 +633,13 @@ impl App {
 
     fn sidebar(&mut self, ui: &mut Ui, pal: &Pal) {
         ui.add_space(4.0);
-        ui.horizontal(|ui| {
+        // As the file explorer it should feel like part of Windows, not an app.
+        if !self.takeover { ui.horizontal(|ui| {
             let (r, _) = ui.allocate_exact_size(vec2(28.0, 28.0), Sense::hover());
             ui.painter().rect_filled(r, 8, pal.accent);
             ui.painter().text(r.center(), Align2::CENTER_CENTER, icon::LIGHTNING, FontId::proportional(16.0), on(pal.accent));
             ui.label(RichText::new("Glide").size(pal.fs * 1.3).strong());
-        });
+        }); }
         ui.add_space(6.0);
         let (rect, r) = ui.allocate_exact_size(vec2(ui.available_width(), 34.0), Sense::click());
         r.widget_info(|| WidgetInfo::labeled(Role::Button, true, "Find anything"));
@@ -727,6 +799,7 @@ fn paths_text(s: &[PathBuf]) -> String { s.iter().map(|p| p.display().to_string(
 #[cfg(windows)]
 fn reveal(p: &Path) -> Result<(), String> {
     use std::os::windows::process::CommandExt;
+    crate::shell::let_explorer_open(4000);
     // Explorer needs the quotes around the path only, which `arg` can't express.
     std::process::Command::new(sys::system32().with_file_name("explorer.exe")).raw_arg(format!("/select,\"{}\"", p.display())).spawn().map(|_| ()).map_err(|e| e.to_string())
 }
@@ -745,9 +818,27 @@ fn terminal(dir: &Path) -> Result<(), String> {
 }
 
 impl eframe::App for App {
+    /// Also runs while hidden, unlike `ui`.
+    fn logic(&mut self, _: &Context, _: &mut eframe::Frame) { self.receive(); }
+
     fn ui(&mut self, ui: &mut Ui, _: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
-        self.receive();
+        if self.warming {
+            if ctx.cumulative_frame_nr() < 3 { ctx.request_repaint(); } else {
+                self.warming = false;
+                // Someone may have opened a folder in the meantime.
+                if self.idle { crate::shell::hide(); }
+                crate::shell::ghost(crate::shell::main(), false);
+            }
+        }
+        if self.main && self.takeover && ctx.input(|i| i.viewport().close_requested()) {
+            ctx.send_viewport_cmd(ViewportCommand::CancelClose);
+            self.put_away();
+        }
+        // Named after the folder, like any explorer window.
+        let here = &self.tabs[self.active].path;
+        let title = if self.takeover && self.page == Page::Files { here.file_name().unwrap_or(here.as_os_str()).to_string_lossy().into_owned() } else { "Glide".into() };
+        if title != self.title { ctx.send_viewport_cmd(ViewportCommand::Title(title.clone())); self.title = title; }
         if ctx.cumulative_frame_nr() > 1 { crate::DREW.store(true, Relaxed); }
         if let Some(f) = &self.bench_flag {
             // Ready means drawn, with the folder's contents in place.

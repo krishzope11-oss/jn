@@ -185,7 +185,7 @@ impl App {
         bg.context_menu(|ui| {
             let here = self.tab().path.clone();
             if ui.button("New folder").clicked() { self.acts.push(Act::AskNewFolder); ui.close(); }
-            if ui.add_enabled(self.clip.is_some(), Button::new("Paste")).clicked() { self.acts.push(Act::Paste); ui.close(); }
+            if ui.add_enabled(self.can_paste(), Button::new("Paste")).clicked() { self.acts.push(Act::Paste); ui.close(); }
             if ui.button("Open terminal here").clicked() { self.acts.push(Act::Terminal(here.clone())); ui.close(); }
             let pinned = self.cfg.pinned.contains(&here);
             if ui.button(if pinned { "Unpin this folder" } else { "Pin this folder" }).clicked() { self.acts.push(Act::Pin(here)); ui.close(); }

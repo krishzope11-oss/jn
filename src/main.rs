@@ -12,6 +12,7 @@ mod icon;
 mod index;
 mod instance;
 mod pages;
+mod shell;
 mod panels;
 mod tweaks;
 mod widgets;
@@ -22,7 +23,7 @@ use app::{App, Page};
 use eframe::egui;
 use std::{path::PathBuf, sync::atomic::{AtomicBool, Ordering::Relaxed}};
 
-const HELP: &str = "glide [folder] [--page files|settings|speed|customize] [--renderer opengl|directx] [--new-window] [--verbose]";
+const HELP: &str = "glide [folder] [--page files|settings|speed|customize] [--renderer opengl|directx] [--replace on|off] [--background] [--new-window] [--verbose]";
 
 /// Set once a frame has been drawn, so we know the graphics work.
 pub static DREW: AtomicBool = AtomicBool::new(false);
@@ -43,7 +44,7 @@ fn main() {
     unsafe { windows_sys::Win32::System::Diagnostics::Debug::SetUnhandledExceptionFilter(Some(native_crash)); }
     let (mut start, mut page, mut note) = (None, Page::Files, None);
     let (mut bench, mut page_name, mut alone) = (None, String::new(), false);
-    let mut bar = false;
+    let (mut bar, mut background) = (false, false);
     let mut args = std::env::args_os().skip(1);
     while let Some(a) = args.next() {
         if a == "--page" {
@@ -55,6 +56,10 @@ fn main() {
                 Some("files") => Page::Files,
                 _ => { note = Some(format!("Usage: {HELP}")); Page::Files }
             };
+        } else if a == "--replace" {
+            page_name = format!("replace/{}", if args.next().is_some_and(|v| v == "off") { "off" } else { "on" });
+        } else if a == "--background" {
+            background = true;
         } else if a == "--bench" {
             bench = args.next().map(PathBuf::from);
         } else if ["--bar", "--again", "--opened", "--preview"].iter().any(|b| a == *b) {
@@ -81,20 +86,23 @@ fn main() {
         };
         return run("Glide bar", options, explicit, Box::new(|cc| Ok(Box::new(bar::Bar::new(cc)))));
     }
+    if background && !winsys::takeover_on() { return; }
     // Reuse the open window instead of adding another one.
     let _lock = if bench.is_none() && !alone {
-        let lock = instance::claim(explicit, "lock");
+        let mut lock = instance::claim(explicit, "lock");
+        if lock.is_none() && background { return; }
+        if lock.is_none() && instance::older_running() && instance::hand_over(None, "quit") { lock = instance::claim(true, "lock"); }
         if lock.is_none() && instance::hand_over(start.as_ref(), &page_name) { return; }
         lock
     } else { None };
     let listen = _lock.is_some();
     let icon = eframe::icon_data::from_png_bytes(include_bytes!("../assets/glide.png")).unwrap_or_default();
     let options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default().with_title("Glide").with_app_id("glide").with_inner_size([1180.0, 760.0]).with_min_inner_size([640.0, 420.0]).with_icon(icon),
+        viewport: egui::ViewportBuilder::default().with_title("Glide").with_app_id("glide").with_inner_size([1180.0, 760.0]).with_min_inner_size([640.0, 420.0]).with_icon(icon).with_active(!background),
         centered: true,
         ..graphics(directx)
     };
-    run("Glide", options, explicit, Box::new(move |cc| Ok(Box::new(App::new(cc, start, page, note, bench, listen, page_name)))));
+    run("Glide", options, explicit, Box::new(move |cc| Ok(Box::new(App::new(cc, start, page, note, bench, listen, page_name, background)))));
 }
 
 fn graphics(directx: bool) -> eframe::NativeOptions {
