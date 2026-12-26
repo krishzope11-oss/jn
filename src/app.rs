@@ -249,6 +249,7 @@ impl App {
                     t.refilter(hidden);
                     let want = std::mem::take(&mut t.want);
                     if !want.is_empty() {
+                        log::debug!(target: "shell", "marking {want:?}, in list: {}", t.entries.iter().any(|e| want.contains(&e.path)));
                         t.cursor = (0..t.view.len()).find(|i| t.row(*i).is_some_and(|e| want.contains(&e.path)));
                         if let Some(c) = t.cursor { t.anchor = c; t.scroll_to = true; }
                         t.selected = want.into_iter().collect();
@@ -283,6 +284,7 @@ impl App {
                 Msg::Text(p, s) => if self.text.as_ref().is_some_and(|(q, _)| *q == p) { self.text = Some((p, s)); },
                 Msg::OpenRequest { page, folder, select } => {
                     self.palette.open = false;
+                    log::debug!(target: "shell", "asked for {folder:?}, select {select:?}");
                     let idle = std::mem::take(&mut self.idle);
                     refresh_drives(&self.tx);
                     if let Some(p) = folder {

@@ -16,6 +16,10 @@ public class W {
   [DllImport("user32.dll")] public static extern IntPtr GetForegroundWindow();
   [DllImport("user32.dll")] public static extern bool PostMessage(IntPtr h, uint m, IntPtr a, IntPtr b);
   [DllImport("user32.dll")] public static extern void keybd_event(byte k, byte s, uint f, IntPtr e);
+  [DllImport("shell32.dll", CharSet = CharSet.Unicode)] static extern IntPtr ILCreateFromPath(string p);
+  [DllImport("shell32.dll")] static extern int SHOpenFolderAndSelectItems(IntPtr f, uint n, IntPtr a, uint fl);
+  // What browsers and most apps call for "Show in folder".
+  public static int Reveal(string p) { return SHOpenFolderAndSelectItems(ILCreateFromPath(p), 0, IntPtr.Zero, 0); }
   public static string Text(IntPtr h) { var s = new StringBuilder(300); GetWindowText(h, s, 300); return s.ToString(); }
   // Visible windows of a class, or of a process if class is null. Layered = see-through ones too.
   public static List<IntPtr> Find(string cls, uint pid, bool layered) {
@@ -55,6 +59,16 @@ function Until($title, $act) {
 function Close-Glide { $h = Glide; if ($h) { [W]::PostMessage($h, 0x10, 0, 0) | Out-Null }; Start-Sleep -Milliseconds 900 }
 function Gone($what) { Start-Sleep -Milliseconds 700; for ($i = 0; $i -lt 28 -and (Explorer $true).Count; $i++) { Start-Sleep -Milliseconds 200 }; "Explorer gone after ~$(700 + $i * 200) ms"; Expect "no Explorer window left ($what)" ((Explorer $true).Count -eq 0) }
 
+# How Explorer alone behaves, to compare with.
+$t = [Diagnostics.Stopwatch]::StartNew(); Start-Process explorer.exe "/select,C:\Windows\System32\notepad.exe"; $last = ""
+$sh = New-Object -ComObject Shell.Application
+while ($t.ElapsedMilliseconds -lt 9000) {
+  $n = @($sh.Windows() | ForEach-Object { "$($_.Document.Folder.Self.Path) state $($_.ReadyState) selected [$(@($_.Document.SelectedItems() | ForEach-Object { $_.Path }) -join ',')] focused [$($_.Document.FocusedItem.Path)]" }) -join "; "
+  if ($n -ne $last) { "Explorer alone, $($t.ElapsedMilliseconds) ms: $n"; $last = $n }
+  Start-Sleep -Milliseconds 30
+}
+Explorer $true | ForEach-Object { [W]::PostMessage($_, 0x10, 0, 0) | Out-Null }; Start-Sleep 1
+
 Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
 Start-Process $Exe -ArgumentList "--replace on"; Start-Sleep 7
 "start entry: $((Get-ItemProperty 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run').'Glide files')"
@@ -78,9 +92,21 @@ $ms = Until "System32" { Start-Process explorer.exe "/select,C:\Windows\System32
 Expect "show in folder lands in Glide ($ms ms)" ($ms -ge 0)
 Gone "select"
 Shot "replaceselect"
-[System.Windows.Forms.Clipboard]::Clear(); [System.Windows.Forms.SendKeys]::SendWait("^c"); Start-Sleep 1
-$got = [System.Windows.Forms.Clipboard]::GetFileDropList() -join ", "
-Expect "the shown file is selected ($got)" ($got -like "*\notepad.exe")
+function Selected($what) {
+  [System.Windows.Forms.Clipboard]::Clear(); [System.Windows.Forms.SendKeys]::SendWait("^c"); Start-Sleep 1
+  $got = [System.Windows.Forms.Clipboard]::GetFileDropList() -join ", "
+  Expect "the shown file is selected, $what ($got)" ($got -like "*\notepad.exe")
+}
+Selected "big folder, command"
+Close-Glide
+$ms = Until "System32" { [W]::Reveal("C:\Windows\System32\notepad.exe") | Out-Null }
+Expect "an app's show in folder lands in Glide ($ms ms)" ($ms -ge 0)
+Gone "reveal"
+Selected "big folder, app"
+Close-Glide
+$ms = Until "Windows" { [W]::Reveal("C:\Windows\notepad.exe") | Out-Null }
+Gone "reveal small"
+Selected "small folder, app"
 Close-Glide
 $ms = Until (Split-Path $env:USERPROFILE -Leaf) { Start-Process explorer.exe }
 Expect "the File Explorer icon opens Glide ($ms ms)" ($ms -ge 0)
@@ -122,5 +148,5 @@ Start-Process explorer.exe "C:\Windows"; Start-Sleep 4
 Expect "after switching off, Explorer is back" ((Explorer $false).Count -eq 1)
 Close-Glide; Start-Sleep 1
 Expect "and closing Glide really ends it" (-not (Main))
-Get-Content "$env:APPDATA\Glide\error.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match "ERROR| shell|panick" } | Select-Object -First 60
+Get-Content "$env:APPDATA\Glide\error.log" -ErrorAction SilentlyContinue | Where-Object { $_ -match "ERROR| shell|panick" } | Select-Object -First 200
 exit $bad

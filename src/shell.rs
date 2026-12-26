@@ -134,18 +134,20 @@ mod win {
         let Some(dir) = folder else { return true };
         // "Show in folder" marks a file, but only once Explorer has read the
         // whole folder. Wait for that plus a moment, then let its window go.
-        let (t, mut ready) = (Instant::now(), None);
+        let (t, mut ready, mut last) = (Instant::now(), None, String::new());
         while t.elapsed() < Duration::from_secs(6) && alive() {
             // Explorer may swap its view while loading, so look afresh.
             let Some((web, view, _)) = view_of(h) else { std::thread::sleep(Duration::from_millis(25)); continue };
             let s: Vec<PathBuf> = selected(&view).iter().filter_map(|p| Some(dir.join(p.file_name()?))).collect();
-            log::debug!(target: "shell", "{} ms: state {:?}, selected {s:?}", t.elapsed().as_millis(), unsafe { web.ReadyState() }.map(|r| r.0));
+let seen = format!("state {:?}, selected {s:?}, focused {:?}", unsafe { web.ReadyState() }.map(|r| r.0), unsafe { view.FocusedItem().and_then(|f| f.Path()) });
+            if seen != last { log::debug!(target: "shell", "{} ms: {seen}", t.elapsed().as_millis()); last = seen; }
             if !s.is_empty() { tx.send(Msg::OpenRequest { page: "files".into(), folder: Some(dir), select: s }); break; }
             // 4 is "complete".
             if ready.is_none() && unsafe { web.ReadyState() }.is_ok_and(|r| r.0 == 4) { ready = Some(Instant::now()); }
             if ready.is_some_and(|r| r.elapsed() > Duration::from_millis(1500)) { break; }
             std::thread::sleep(Duration::from_millis(25));
         }
+        log::debug!(target: "shell", "done after {} ms, window alive: {}", t.elapsed().as_millis(), alive());
         true
     }
 
