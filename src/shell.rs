@@ -23,7 +23,7 @@ mod win {
     use super::*;
     use crate::{tweaks::{sys, Val}, winsys, workers::{Msg, Tx}};
     use std::{sync::{atomic::{AtomicBool, AtomicI64, AtomicIsize, Ordering::Relaxed}, mpsc::{channel, Sender}, OnceLock}, time::{Duration, Instant}};
-    use windows::{core::Interface, Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::{CoCreateInstance, CoInitializeEx, StructuredStorage::PROPVARIANT, CLSCTX_ALL, COINIT_MULTITHREADED}, Variant::VARIANT}, UI::Shell::{Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, READYSTATE_COMPLETE, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, ShellWindows}}};
+    use windows::{core::Interface, Win32::{Storage::EnhancedStorage::PKEY_AppUserModel_ID, System::{Com::{CoCreateInstance, CoInitializeEx, StructuredStorage::PROPVARIANT, CLSCTX_ALL, COINIT_MULTITHREADED}, Variant::VARIANT}, UI::Shell::{Folder2, FolderItem, IShellFolderViewDual, IShellWindows, IWebBrowser2, PropertiesSystem::{IPropertyStore, SHGetPropertyStoreForWindow}, ShellWindows}}};
     use windows_sys::Win32::{Foundation::*, System::{DataExchange::*, Memory::*}, UI::{Accessibility::*, Input::KeyboardAndMouse::*, Shell::{DragQueryFileW, DROPFILES}, WindowsAndMessaging::*}};
 
     const RUN: &str = r"Software\Microsoft\Windows\CurrentVersion\Run";
@@ -138,7 +138,8 @@ mod win {
         while t.elapsed() < Duration::from_secs(6) && alive() {
             let s: Vec<PathBuf> = selected(&view).iter().filter_map(|p| Some(dir.join(p.file_name()?))).collect();
             if !s.is_empty() { tx.send(Msg::OpenRequest { page: "files".into(), folder: Some(dir), select: s }); break; }
-            if ready.is_none() && unsafe { web.ReadyState() }.is_ok_and(|r| r == READYSTATE_COMPLETE) { ready = Some(Instant::now()); }
+            // 4 is "complete".
+            if ready.is_none() && unsafe { web.ReadyState() }.is_ok_and(|r| r.0 == 4) { ready = Some(Instant::now()); }
             if ready.is_some_and(|r| r.elapsed() > Duration::from_millis(700)) { break; }
             std::thread::sleep(Duration::from_millis(25));
         }
