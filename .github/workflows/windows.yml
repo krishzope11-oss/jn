@@ -1,0 +1,40 @@
+name: Windows check
+on:
+  push:
+    branches: ["claude/**", main]
+permissions:
+  contents: read
+jobs:
+  start:
+    runs-on: windows-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start the shipped Glide.exe like a user would
+        shell: pwsh
+        run: |
+          Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+          New-Item -ItemType Directory out | Out-Null
+          function Shot($n) {
+            $b = [System.Windows.Forms.Screen]::PrimaryScreen.Bounds
+            $i = New-Object System.Drawing.Bitmap $b.Width, $b.Height
+            [System.Drawing.Graphics]::FromImage($i).CopyFromScreen(0, 0, 0, 0, $i.Size)
+            $i.Save("$pwd\out\$n.png")
+          }
+          (Get-CimInstance Win32_OperatingSystem).Caption
+          foreach ($m in @("default", "opengl", "directx", "software")) {
+            Write-Host "=== $m"
+            Remove-Item "$env:APPDATA\Glide" -Recurse -Force -ErrorAction SilentlyContinue
+            if ($m -eq "default") { $p = Start-Process .\Glide.exe -PassThru } else { $p = Start-Process .\Glide.exe -ArgumentList "--renderer", $m -PassThru }
+            Start-Sleep 9
+            Shot $m
+            $p.Refresh(); "first process exited: $($p.HasExited) code: $($p.ExitCode)"
+            Get-Process | Where-Object { $_.Name -like "glide*" } | ForEach-Object { "running: $($_.Id) title '$($_.MainWindowTitle)' responding $($_.Responding)" }
+            if (Test-Path "$env:APPDATA\Glide\error.log") { Get-Content "$env:APPDATA\Glide\error.log" }
+            Get-Process | Where-Object { $_.Name -like "glide*" } | Stop-Process -Force
+            Start-Sleep 1
+          }
+          Get-WinEvent -FilterHashtable @{LogName="Application"; ProviderName="Application Error"} -MaxEvents 5 -ErrorAction SilentlyContinue | Format-List Message
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with: { name: screens, path: out }
